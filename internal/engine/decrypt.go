@@ -36,6 +36,7 @@ type DecryptOptions struct {
 type decryptPlan struct {
 	entry files.Entry
 	plain []byte
+	// local is the existing plaintext, or nil if there is none.
 	local []byte
 	// state is one of: "", "unchanged", "skipped", "write", "conflict".
 	state  string
@@ -49,54 +50,62 @@ type decryptPlan struct {
 // is skipped and Decrypt returns ErrFailed, unless opts.Force is set.
 func (e *Engine) Decrypt(entries []files.Entry, opts DecryptOptions) error {
 	plans := parallel(e, entries, e.planDecrypt)
+	r := &changeReport{e: e}
 	failed := false
-	attempted, noKey := 0, 0
-	for _, p := range plans {
-		if p.state != "" {
-			attempted++
-		}
-	}
-	defer func() { e.noKeyHint(attempted, noKey) }()
 	for _, p := range plans {
 		en := p.entry
 		switch p.state {
 		case "":
 			if p.err != nil {
 				failed = true
-				e.line("error", en.Enc, p.err.Error())
+				r.notice("error", en.Enc, p.err.Error())
 			}
 			continue
 		case "skipped":
-			noKey++
-			e.line(p.state, en.Plain, p.detail)
+			r.withoutKey(en.Plain, p.detail)
 			continue
 		case "unchanged":
 			// Tighten permissions of plaintexts written by other tools.
 			if err := os.Chmod(e.abs(en.Plain), 0o600); err != nil {
 				failed = true
-				e.line("error", en.Plain, err.Error())
+				r.notice("error", en.Plain, err.Error())
 				continue
 			}
-			e.line(p.state, en.Plain, p.detail)
+			r.same(en.Plain)
 			continue
 		case "conflict":
 			ok, err := e.resolveConflict(p, opts)
 			if err != nil {
+				r.print()
 				return err
 			}
 			if !ok {
 				failed = true
-				e.line("skipped", en.Plain, "local changes not overwritten")
+				r.notice("skipped", en.Plain, "local changes not overwritten")
 				continue
 			}
 		}
 		if err := writeFile(e.abs(en.Plain), p.plain, 0o600); err != nil {
 			failed = true
-			e.line("error", en.Plain, err.Error())
+			r.notice("error", en.Plain, err.Error())
 			continue
 		}
-		e.line("decrypted", en.Plain, "")
+		note := ""
+		if p.local == nil {
+			note = "new"
+		}
+		r.changed(en.Plain, p.local, p.plain, note)
 	}
+	if len(entries) > 0 {
+		r.print()
+	}
+	attempted := 0
+	for _, p := range plans {
+		if p.state != "" {
+			attempted++
+		}
+	}
+	e.noKeyHint(attempted, r.noKey)
 	if failed {
 		return ErrFailed
 	}
@@ -165,6 +174,7 @@ func (e *Engine) planDecrypt(en files.Entry) decryptPlan {
 	}
 	p.plain = plain
 	local, err := files.ReadOptional(e.abs(en.Plain))
+	p.local = local
 	switch {
 	case err != nil:
 		p.err = err
@@ -176,7 +186,7 @@ func (e *Engine) planDecrypt(en files.Entry) decryptPlan {
 		// Same content, different formatting: nothing would be lost.
 		p.state = "write"
 	default:
-		p.state, p.local = "conflict", local
+		p.state = "conflict"
 	}
 	return p
 }

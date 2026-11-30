@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/sun-asterisk-research/sopsman/internal/files"
 	"github.com/sun-asterisk-research/sopsman/internal/secret"
@@ -13,6 +14,9 @@ import (
 type encryptPlan struct {
 	entry  files.Entry
 	result *secret.Result
+	// before and after are the normalized plaintext the encrypted file held
+	// and will hold; before is nil for a new encrypted file.
+	before, after []byte
 	// warning is set when the file was skipped for a reason the user should see.
 	warning string
 	// stale is set when the plaintext is older than a differing encrypted file.
@@ -36,30 +40,34 @@ type EncryptOptions struct {
 // cannot silently revert the newer content.
 func (e *Engine) Encrypt(entries []files.Entry, opts EncryptOptions) error {
 	plans := parallel(e, entries, func(en files.Entry) encryptPlan { return e.planEncrypt(en, opts) })
+	r := &changeReport{e: e}
 	failed := false
 	for _, p := range plans {
 		en := p.entry
 		switch {
 		case p.err != nil:
 			failed = true
-			e.line("error", en.Plain, p.err.Error())
+			r.notice("error", en.Plain, p.err.Error())
 		case p.stale:
 			failed = true
-			e.line("skipped", en.Plain, "encrypted file is newer than your plaintext; run decrypt first, or encrypt --force")
+			r.notice("skipped", en.Plain, "encrypted file is newer than your plaintext; run decrypt first, or encrypt --force")
 		case p.warning != "":
-			e.line("warning", en.Plain, p.warning)
+			r.notice("warning", en.Plain, p.warning)
 		case p.result == nil:
 			// No plaintext: nothing to encrypt.
 		case p.result.Action == secret.Unchanged:
-			e.line("unchanged", en.Plain, "")
+			r.same(en.Plain)
 		default:
 			if err := writeFile(e.abs(en.Enc), p.result.Output, 0o644); err != nil {
 				failed = true
-				e.line("error", en.Plain, err.Error())
+				r.notice("error", en.Plain, err.Error())
 				continue
 			}
-			e.line(string(p.result.Action), en.Plain, e.changeDetail(p.result))
+			r.changed(en.Plain, p.before, p.after, e.changeNote(p.result))
 		}
+	}
+	if len(entries) > 0 {
+		r.print()
 	}
 	if failed {
 		return ErrFailed
@@ -67,18 +75,22 @@ func (e *Engine) Encrypt(entries []files.Entry, opts EncryptOptions) error {
 	return nil
 }
 
-func (e *Engine) changeDetail(r *secret.Result) string {
+// changeNote says what changed besides content: a new file, or recipients.
+func (e *Engine) changeNote(r *secret.Result) string {
 	var parts []string
+	switch r.Action {
+	case secret.Created:
+		parts = append(parts, "new")
+	case secret.Rekeyed, secret.Rotated:
+		parts = append(parts, string(r.Action))
+	}
 	if len(r.Added) > 0 {
 		parts = append(parts, "+"+e.describeKeys(r.Added))
 	}
 	if len(r.Removed) > 0 {
 		parts = append(parts, "-"+e.describeKeys(r.Removed))
 	}
-	if r.Action == secret.Rotated {
-		parts = append(parts, "new data key")
-	}
-	return joinNonEmpty(parts)
+	return strings.Join(parts, " ")
 }
 
 func (e *Engine) planEncrypt(en files.Entry, opts EncryptOptions) encryptPlan {
@@ -130,6 +142,7 @@ func (e *Engine) planEncrypt(en files.Entry, opts EncryptOptions) encryptPlan {
 			}
 			return p
 		}
+		p.before = decrypted
 		if plain == nil {
 			// Re-key or rotate from the decrypted content.
 			req.Plain = decrypted
@@ -147,19 +160,20 @@ func (e *Engine) planEncrypt(en files.Entry, opts EncryptOptions) encryptPlan {
 		req.Existing = f
 	}
 	p.result, p.err = secret.Encrypt(req)
+	if p.err == nil && p.result.Action != secret.Unchanged {
+		// The encrypted file stores normalized content, so diff that:
+		// formatting of the local plaintext does not count as a change.
+		p.before, p.after = normalized(en, p.before), normalized(en, req.Plain)
+	}
 	return p
 }
 
-func joinNonEmpty(parts []string) string {
-	out := ""
-	for _, s := range parts {
-		if s == "" {
-			continue
-		}
-		if out != "" {
-			out += ", "
-		}
-		out += s
+func normalized(en files.Entry, b []byte) []byte {
+	if b == nil {
+		return nil
 	}
-	return out
+	if n, _, err := secret.Normalize(en.Format(), b); err == nil {
+		return n
+	}
+	return b
 }

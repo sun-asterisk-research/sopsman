@@ -28,6 +28,7 @@ type globals struct {
 	configPath string
 	jobs       int
 	verbose    bool
+	debug      bool
 }
 
 // Execute runs the CLI and returns the process exit code.
@@ -55,7 +56,7 @@ func newRoot(stdin io.Reader, stdout io.Writer) *cobra.Command {
 		SilenceErrors: true,
 		PersistentPreRun: func(*cobra.Command, []string) {
 			level := logrus.ErrorLevel
-			if g.verbose {
+			if g.debug {
 				level = logrus.DebugLevel
 			}
 			logging.SetLevel(level)
@@ -63,7 +64,8 @@ func newRoot(stdin io.Reader, stdout io.Writer) *cobra.Command {
 	}
 	root.PersistentFlags().StringVarP(&g.configPath, "config", "c", "", "path to sopsman.yml (default: search upward from the current directory)")
 	root.PersistentFlags().IntVarP(&g.jobs, "jobs", "j", 8, "number of files processed concurrently")
-	root.PersistentFlags().BoolVarP(&g.verbose, "verbose", "v", false, "show sops debug logs")
+	root.PersistentFlags().BoolVarP(&g.verbose, "verbose", "v", false, "list unchanged files and files without a key, with full key errors")
+	root.PersistentFlags().BoolVar(&g.debug, "debug", false, "show sops debug logs")
 
 	var force bool
 	decrypt := &cobra.Command{
@@ -159,6 +161,7 @@ func (g *globals) setup(out io.Writer, args []string) (*engine.Engine, []files.E
 	e := engine.New(cfg, out)
 	e.Jobs = g.jobs
 	e.Verbose = g.verbose
+	e.Color = useColor(out)
 	cwd, err := os.Getwd()
 	if err != nil {
 		return nil, nil, err
@@ -171,6 +174,12 @@ func (g *globals) setup(out io.Writer, args []string) (*engine.Engine, []files.E
 		fmt.Fprintln(out, "no managed files found")
 	}
 	return e, entries, nil
+}
+
+// useColor reports whether out is a terminal and NO_COLOR is unset.
+func useColor(out io.Writer) bool {
+	f, ok := out.(*os.File)
+	return ok && os.Getenv("NO_COLOR") == "" && term.IsTerminal(int(f.Fd()))
 }
 
 func newRecipientCmd(g *globals, stdout io.Writer) *cobra.Command {

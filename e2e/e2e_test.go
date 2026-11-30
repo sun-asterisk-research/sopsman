@@ -6,12 +6,15 @@ package e2e
 
 import (
 	"bytes"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -207,6 +210,29 @@ func countStatus(out, status string) int {
 	return n
 }
 
+// statRows counts the `path | N +-` rows of encrypt or decrypt output that
+// contain sub.
+func statRows(out, sub string) int {
+	n := 0
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, " | ") && strings.Contains(l, sub) {
+			n++
+		}
+	}
+	return n
+}
+
+// summaryCount returns the count before label in the summary line, such as
+// 3 for "3 unchanged", or 0 when the label is absent.
+func summaryCount(out, label string) int {
+	m := regexp.MustCompile(`(\d+) ` + regexp.QuoteMeta(label)).FindStringSubmatch(out)
+	if m == nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(m[1])
+	return n
+}
+
 // removedLines returns the lines of before that are missing from after,
 // counting duplicates.
 func removedLines(before, after string) []string {
@@ -252,7 +278,7 @@ func TestE2E(t *testing.T) {
 
 	step("encrypt creates every format", func(t *testing.T) {
 		out := e.must(0, repo, "alice", "encrypt")
-		if got := countStatus(out, "created"); got != len(secrets) {
+		if got := statRows(out, "(new)"); got != len(secrets) {
 			t.Fatalf("created %d files, want %d\n%s", got, len(secrets), out)
 		}
 		if strings.Contains(out, "release.yaml") {
@@ -297,8 +323,8 @@ func TestE2E(t *testing.T) {
 
 	step("second encrypt changes nothing", func(t *testing.T) {
 		out := e.must(0, repo, "alice", "encrypt")
-		if got := countStatus(out, "unchanged"); got != len(secrets) {
-			t.Fatalf("unchanged %d, want %d\n%s", got, len(secrets), out)
+		if want := fmt.Sprintf("no changes; %d unchanged\n", len(secrets)); out != want {
+			t.Fatalf("got %q, want %q", out, want)
 		}
 		if status := e.git(repo, "status", "--porcelain"); status != "" {
 			t.Fatalf("git changes after no-op encrypt:\n%s", status)
@@ -328,7 +354,7 @@ func TestE2E(t *testing.T) {
 			}
 		}
 		out := e.must(0, repo, "alice", "encrypt")
-		if countStatus(out, "unchanged") != len(secrets) || e.git(repo, "status", "--porcelain") != "" {
+		if summaryCount(out, "unchanged") != len(secrets) || statRows(out, "") != 0 || e.git(repo, "status", "--porcelain") != "" {
 			t.Fatalf("reformatting caused a rewrite:\n%s", out)
 		}
 		for plain := range reformatted {
@@ -342,7 +368,7 @@ func TestE2E(t *testing.T) {
 		clone := filepath.Join(t.TempDir(), "clone")
 		e.git(repo, "clone", "-q", repo, clone)
 		out := e.must(0, clone, "alice", "decrypt")
-		if got := countStatus(out, "decrypted"); got != len(secrets) {
+		if got := statRows(out, "(new)"); got != len(secrets) {
 			t.Fatalf("decrypted %d, want %d\n%s", got, len(secrets), out)
 		}
 		for plain, content := range want {
@@ -361,12 +387,12 @@ func TestE2E(t *testing.T) {
 		clone := filepath.Join(t.TempDir(), "flux")
 		e.git(repo, "clone", "-q", repo, clone)
 		out := e.must(0, clone, "fluxcd", "decrypt")
-		if got := countStatus(out, "decrypted"); got != len(secrets)-len(operatorsOnly) {
+		if got := statRows(out, "(new)"); got != len(secrets)-len(operatorsOnly) || summaryCount(out, "without key") != len(operatorsOnly) {
 			t.Fatalf("decrypted %d, want %d\n%s", got, len(secrets)-len(operatorsOnly), out)
 		}
 		for _, plain := range operatorsOnly {
-			if !strings.Contains(out, "skipped    "+plain+" (no key)") {
-				t.Errorf("%s not reported as skipped:\n%s", plain, out)
+			if strings.Contains(out, plain) {
+				t.Errorf("%s without a key should only be counted:\n%s", plain, out)
 			}
 			if _, err := os.Stat(filepath.Join(clone, plain)); err == nil {
 				t.Errorf("%s written without a key", plain)
@@ -377,7 +403,7 @@ func TestE2E(t *testing.T) {
 			t.Fatal(err)
 		}
 		out = e.must(0, clone, "fluxcd", "encrypt")
-		if !strings.Contains(out, "warning    "+operatorsOnly[0]+" (plaintext present but no key; not encrypted)") || countStatus(out, "unchanged") != len(secrets)-1 {
+		if !strings.Contains(out, "warning    "+operatorsOnly[0]+" (plaintext present but no key; not encrypted)") || summaryCount(out, "unchanged") != len(secrets)-1 {
 			t.Fatalf("encrypt as fluxcd:\n%s", out)
 		}
 		if e.git(clone, "status", "--porcelain") != "" {
@@ -412,7 +438,7 @@ func TestE2E(t *testing.T) {
 			}
 		}
 		out := e.must(0, repo, "alice", "encrypt")
-		if countStatus(out, "updated") != len(edits) || countStatus(out, "unchanged") != len(secrets)-len(edits) {
+		if statRows(out, "") != len(edits) || !strings.Contains(out, "| 2 +-") || summaryCount(out, "unchanged") != len(secrets)-len(edits) {
 			t.Fatalf("encrypt after edits:\n%s", out)
 		}
 		for plain, enc := range secrets {
@@ -457,7 +483,7 @@ func TestE2E(t *testing.T) {
 			t.Fatalf("check did not flag the new recipient:\n%s", out)
 		}
 		out = e.must(0, repo, "alice", "encrypt")
-		if countStatus(out, "rekeyed") != len(secrets) || !strings.Contains(out, "(+bob)") {
+		if statRows(out, "| 0 (rekeyed +bob)") != len(secrets) {
 			t.Fatalf("encrypt after adding bob:\n%s", out)
 		}
 		for _, enc := range secrets {
@@ -474,7 +500,7 @@ func TestE2E(t *testing.T) {
 
 		clone := filepath.Join(t.TempDir(), "bob")
 		e.git(repo, "clone", "-q", repo, clone)
-		if out := e.must(0, clone, "bob", "decrypt"); countStatus(out, "decrypted") != len(secrets) {
+		if out := e.must(0, clone, "bob", "decrypt"); statRows(out, "(new)") != len(secrets) {
 			t.Fatalf("bob cannot decrypt everything:\n%s", out)
 		}
 	})
@@ -483,7 +509,7 @@ func TestE2E(t *testing.T) {
 		before := snapshot(t, repo)
 		e.must(0, repo, "alice", "recipient", "remove", "bob")
 		out := e.must(0, repo, "alice", "encrypt")
-		if countStatus(out, "rotated") != len(secrets) || !strings.Contains(out, "new data key") {
+		if statRows(out, "| 0 (rotated -") != len(secrets) {
 			t.Fatalf("encrypt after removing bob:\n%s", out)
 		}
 		for _, enc := range secrets {
@@ -500,7 +526,7 @@ func TestE2E(t *testing.T) {
 		e.git(repo, "commit", "-qam", "remove bob")
 		clone := filepath.Join(t.TempDir(), "bob-revoked")
 		e.git(repo, "clone", "-q", repo, clone)
-		if out := e.must(0, clone, "bob", "decrypt"); countStatus(out, "skipped") != len(secrets) {
+		if out := e.must(0, clone, "bob", "decrypt"); summaryCount(out, "without key") != len(secrets) {
 			t.Fatalf("bob can still decrypt:\n%s", out)
 		}
 	})
@@ -512,7 +538,7 @@ func TestE2E(t *testing.T) {
 		e.must(0, clone, "alice", "encrypt")
 		e.must(0, clone, "alice", "recipient", "remove", "bob")
 		out := e.must(0, clone, "alice", "encrypt")
-		if countStatus(out, "rotated") != len(secrets) {
+		if statRows(out, "| 0 (rotated -") != len(secrets) {
 			t.Fatalf("rotation without plaintexts:\n%s", out)
 		}
 		for plain := range secrets {
@@ -555,7 +581,7 @@ func TestE2E(t *testing.T) {
 		if !strings.Contains(read(t, local), "team@example.com") {
 			t.Fatal("decrypt --force did not take the teammate's version")
 		}
-		if out := e.must(0, repo, "alice", "encrypt", plain); countStatus(out, "unchanged") != 1 {
+		if out := e.must(0, repo, "alice", "encrypt", plain); out != "no changes; 1 unchanged\n" {
 			t.Fatalf("encrypt after syncing:\n%s", out)
 		}
 	})

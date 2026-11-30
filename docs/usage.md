@@ -95,7 +95,8 @@ matching secrets.
 | `sopsman recipient remove NAME` | Removes a recipient and every reference to it. |
 
 Global flags: `-c/--config`, `-j/--jobs` (concurrency, default 8),
-`-v/--verbose` (full key errors and sops debug logs). Paths that match no
+`-v/--verbose` (also list unchanged files and files without a key, with full
+key errors), `--debug` (sops debug logs). Paths that match no
 managed file are an error. The config file itself is never managed, even when
 a glob matches it.
 
@@ -107,34 +108,48 @@ Pin `azure_kv` keys to a version (`https://vault/keys/name/version`). Without
 a version, every run asks Azure for the latest version, which needs
 credentials even for `check`, and a new key version re-keys every file.
 
-### encrypt
+### Output of encrypt and decrypt
+
+Both commands print their result like `git diff --stat`: one row per file they
+wrote, with the number of plaintext lines inserted and deleted, then files that
+need attention, then a summary. Unchanged files and files you have no key for
+are only counted in the summary; `-v` lists them too. On a terminal the bar is
+colored, unless `NO_COLOR` is set.
 
 ```text
 $ sopsman encrypt
-  unchanged  apps/production/grafana/secret.yaml
-  updated    apps/production/loki/values.yaml
-  rekeyed    apps/production/app/secret.env (+carol)
-  rotated    tg/clusters/terraform.tfvars (-dave, new data key)
+ apps/production/loki/values.yaml | 2 +-
+ apps/staging/web/secret.ini      | 6 ++++++ (new)
+ apps/production/app/secret.env   | 0 (rekeyed +carol)
+ tg/clusters/terraform.tfvars     | 0 (rotated -dave)
   warning    apps/staging/x/secret.yaml (plaintext present but no key; not encrypted)
+4 files changed, 7 insertions(+), 1 deletion(-); 12 unchanged
 ```
 
-| Status | Meaning |
+For encrypt the counts compare the normalized content of the encrypted file
+before and after, so formatting of your plaintext does not count. For decrypt
+they compare your local plaintext with the decrypted content written over it.
+Only counts are printed, never secret content.
+
+### encrypt
+
+| Row | Meaning |
 |---|---|
-| `created` | No encrypted file existed. |
-| `unchanged` | Nothing to do. Formatting-only changes count as unchanged. |
-| `updated` | Content or options changed. The data key is kept, and unchanged values keep their ciphertext. |
-| `rekeyed` | Recipients were only added. Only their key stanzas are added. |
-| `rotated` | A recipient was removed. A new data key is generated so the removed recipient cannot read future versions. |
+| `(new)` | No encrypted file existed. |
+| no note | Content or options changed. The data key is kept, and unchanged values keep their ciphertext. |
+| `(rekeyed +name)` | Recipients were only added. Only their key stanzas are added. |
+| `(rotated -name)` | A recipient was removed. A new data key is generated so the removed recipient cannot read future versions. |
 | `warning` | You have no key for the existing encrypted file, so your local plaintext was not encrypted. |
 | `skipped` | The encrypted file was encrypted after your plaintext was last modified, and their contents differ. Typically you pulled a teammate's newer version. Run `sopsman decrypt` first, or `sopsman encrypt --force` to encrypt your plaintext anyway. The command exits 1. |
 
-Files you have no key for are skipped; the exit code is still 0. When the
-config's recipients or options changed but the plaintext is absent, encrypt
-re-keys or rotates the file from its decrypted content without writing a
-plaintext.
+A file whose plaintext differs only in formatting is unchanged. Files you have
+no key for are skipped; the exit code is still 0. When the config's recipients
+or options changed but the plaintext is absent, encrypt re-keys or rotates the
+file from its decrypted content without writing a plaintext.
 
 ### decrypt
 
+Each written plaintext is a row, marked `(new)` when no local file existed.
 When a local plaintext differs from the encrypted content, decrypt asks
 `Overwrite? [y]es / [n]o / [d]iff`. Without a terminal it skips the file and
 exits 1; `--force` overwrites without asking. A local file that differs only in

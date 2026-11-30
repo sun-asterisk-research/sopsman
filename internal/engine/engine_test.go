@@ -101,13 +101,13 @@ func TestEncryptThenUnchangedThenDecrypt(t *testing.T) {
 	p := newProject(t, configFor(alice), map[string]string{"app/secret.yaml": secretYAML})
 
 	out, err := p.run(p.encrypt)
-	if err != nil || !strings.Contains(out, "created    app/secret.yaml") {
+	if err != nil || !strings.Contains(out, " app/secret.yaml | 2 ++ (new)\n1 file changed, 2 insertions(+)\n") {
 		t.Fatalf("encrypt: %v\n%s", err, out)
 	}
 	enc := p.read("app/secret.enc.yaml")
 
 	out, err = p.run(p.encrypt)
-	if err != nil || !strings.Contains(out, "unchanged  app/secret.yaml") || p.read("app/secret.enc.yaml") != enc {
+	if err != nil || out != "no changes; 1 unchanged\n" || p.read("app/secret.enc.yaml") != enc {
 		t.Fatalf("second encrypt: %v\n%s", err, out)
 	}
 
@@ -143,8 +143,13 @@ func TestNoKey(t *testing.T) {
 		t.Fatal("encrypted file modified without a key")
 	}
 	out, err = p.run(func(es []files.Entry) error { return p.eng.Decrypt(es, DecryptOptions{}) })
-	if err != nil || !strings.Contains(out, "skipped    secret.yaml (no key)") {
+	if err != nil || strings.Contains(out, "skipped") || !strings.Contains(out, "no changes; 1 without key\n") {
 		t.Fatalf("decrypt without key: %v\n%s", err, out)
+	}
+	p.eng.Verbose = true
+	out, err = p.run(func(es []files.Entry) error { return p.eng.Decrypt(es, DecryptOptions{}) })
+	if err != nil || !strings.Contains(out, "skipped    secret.yaml (no key: ") {
+		t.Fatalf("verbose decrypt without key: %v\n%s", err, out)
 	}
 }
 
@@ -213,14 +218,14 @@ func TestRecipientChanges(t *testing.T) {
 	p.write("sopsman.yml", configFor(alice, bob))
 	p.reload()
 	out, err := p.run(p.encrypt)
-	if err != nil || !strings.Contains(out, "rekeyed    secret.yaml (+bob)") {
+	if err != nil || !strings.Contains(out, " secret.yaml | 0 (rekeyed +bob)\n") {
 		t.Fatalf("add: %v\n%s", err, out)
 	}
 
 	p.write("sopsman.yml", configFor(alice))
 	p.reload()
 	out, err = p.run(p.encrypt)
-	if err != nil || !strings.Contains(out, "rotated    secret.yaml (-") || !strings.Contains(out, "new data key") {
+	if err != nil || !strings.Contains(out, " secret.yaml | 0 (rotated -") {
 		t.Fatalf("remove: %v\n%s", err, out)
 	}
 }
@@ -321,7 +326,7 @@ func TestExactRuleWithOnlyEncryptedFile(t *testing.T) {
 		}
 	}
 	out, err := p.run(func(es []files.Entry) error { return p.eng.Decrypt(es, DecryptOptions{}) })
-	if err != nil || strings.Count(out, "decrypted") != 2 {
+	if err != nil || !strings.Contains(out, " app/htpasswd    | 1 + (new)\n") || !strings.Contains(out, "2 files changed") {
 		t.Fatalf("decrypt: %v\n%s", err, out)
 	}
 }
@@ -340,14 +345,14 @@ func TestRotateWithoutPlaintext(t *testing.T) {
 	p.write("sopsman.yml", configFor(alice))
 	p.reload()
 	out, err := p.run(p.encrypt)
-	if err != nil || !strings.Contains(out, "rotated    secret.yaml") || strings.Contains(p.read("secret.enc.yaml"), bob.Recipient) {
+	if err != nil || !strings.Contains(out, " secret.yaml | 0 (rotated -") || strings.Contains(p.read("secret.enc.yaml"), bob.Recipient) {
 		t.Fatalf("rotate without plaintext: %v\n%s", err, out)
 	}
 	if _, err := os.Stat(filepath.Join(p.root, "secret.yaml")); err == nil {
 		t.Fatal("rotation must not write a plaintext")
 	}
 	out, err = p.run(p.encrypt)
-	if err != nil || strings.TrimSpace(out) != "" {
+	if err != nil || out != "no changes\n" {
 		t.Fatalf("nothing to do without plaintext: %v\n%s", err, out)
 	}
 }
@@ -428,12 +433,12 @@ func TestEncryptRefusesStalePlaintext(t *testing.T) {
 		t.Fatalf("stale plaintext: %v\n%s", err, out)
 	}
 	out, err = p.run(func(es []files.Entry) error { return p.eng.Encrypt(es, EncryptOptions{Force: true}) })
-	if err != nil || !strings.Contains(out, "updated    secret.yaml") {
+	if err != nil || !strings.Contains(out, " secret.yaml | 2 +-\n") {
 		t.Fatalf("force: %v\n%s", err, out)
 	}
 	// An edit made after the latest encryption is not stale.
 	p.write("secret.yaml", "v: 3\n")
-	if out, err := p.run(p.encrypt); err != nil || !strings.Contains(out, "updated") {
+	if out, err := p.run(p.encrypt); err != nil || !strings.Contains(out, "1 file changed") {
 		t.Fatalf("fresh edit: %v\n%s", err, out)
 	}
 }

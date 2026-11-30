@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,20 +46,20 @@ func TestCLI(t *testing.T) {
 		"b/secret.json": "{\"k\": \"v\"}\n",
 	})
 
-	if out, code := run(t, "encrypt", "a"); code != 0 || !strings.Contains(out, "created    a/secret.yaml") || strings.Contains(out, "b/secret.json") {
+	if out, code := run(t, "encrypt", "a"); code != 0 || !strings.Contains(out, " a/secret.yaml | 1 + (new)") || strings.Contains(out, "b/secret.json") {
 		t.Fatalf("encrypt a: %d\n%s", code, out)
 	}
 	if out, code := run(t, "check"); code != 1 || !strings.Contains(out, "b/secret.json (not encrypted)") {
 		t.Fatalf("check: %d\n%s", code, out)
 	}
-	if out, code := run(t, "encrypt"); code != 0 || !strings.Contains(out, "created    b/secret.json") {
+	if out, code := run(t, "encrypt"); code != 0 || !strings.Contains(out, " b/secret.json | 3 +++ (new)") {
 		t.Fatalf("encrypt all: %d\n%s", code, out)
 	}
 
 	if out, code := run(t, "recipient", "add", "bob", "--age", bob.Recipient, "-g", "team"); code != 0 {
 		t.Fatalf("recipient add: %d\n%s", code, out)
 	}
-	if out, code := run(t, "encrypt"); code != 0 || strings.Count(out, "rekeyed") != 2 {
+	if out, code := run(t, "encrypt"); code != 0 || strings.Count(out, "(rekeyed +bob)") != 2 {
 		t.Fatalf("encrypt after add: %d\n%s", code, out)
 	}
 	if out, code := run(t, "recipient", "add", "eve", "--age", "not-a-key"); code != 1 || !strings.Contains(out, "invalid key") {
@@ -67,7 +68,7 @@ func TestCLI(t *testing.T) {
 	if out, code := run(t, "recipient", "remove", "bob"); code != 0 {
 		t.Fatalf("recipient remove: %d\n%s", code, out)
 	}
-	if out, code := run(t, "encrypt"); code != 0 || strings.Count(out, "rotated") != 2 {
+	if out, code := run(t, "encrypt"); code != 0 || strings.Count(out, "| 0 (rotated -") != 2 {
 		t.Fatalf("encrypt after remove: %d\n%s", code, out)
 	}
 
@@ -131,7 +132,7 @@ func TestSopsCLICompatibility(t *testing.T) {
 	}
 
 	out, code := run(t, "encrypt")
-	if code != 0 || strings.Count(out, "unchanged") != len(plain) {
+	if code != 0 || out != fmt.Sprintf("no changes; %d unchanged\n", len(plain)) {
 		t.Fatalf("files written by the sops CLI should be unchanged: %d\n%s", code, out)
 	}
 

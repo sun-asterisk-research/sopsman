@@ -29,8 +29,11 @@ type Engine struct {
 	Out      io.Writer
 	// Jobs bounds how many files are processed concurrently.
 	Jobs int
-	// Verbose shows full key errors for skipped files.
+	// Verbose lists unchanged files and files without a key, with full key
+	// errors.
 	Verbose bool
+	// Color colors the +/- bars of encrypt and decrypt output.
+	Color bool
 
 	mu       sync.Mutex
 	keyNames map[string]string
