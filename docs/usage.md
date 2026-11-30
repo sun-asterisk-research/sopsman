@@ -17,7 +17,7 @@ Download a binary for Linux or macOS (amd64 or arm64) from the
 for example:
 
 ```sh
-curl -sSfL -o sopsman https://github.com/sun-asterisk-research/sopsman/releases/download/v0.1.0/sopsman_linux_amd64
+curl -sSfL -o sopsman https://github.com/sun-asterisk-research/sopsman/releases/download/v0.2.0/sopsman_linux_amd64
 chmod +x sopsman
 ```
 
