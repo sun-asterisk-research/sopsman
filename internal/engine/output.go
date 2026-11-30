@@ -13,6 +13,8 @@ const barWidth = 40
 const (
 	ansiGreen = "\x1b[32m"
 	ansiRed   = "\x1b[31m"
+	ansiCyan  = "\x1b[36m"
+	ansiBold  = "\x1b[1m"
 	ansiReset = "\x1b[0m"
 )
 

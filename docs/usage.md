@@ -161,7 +161,7 @@ hash of every plaintext it writes, finds unchanged or encrypts, in
 committed). A plaintext that still matches its record is outdated and is
 replaced. Any other differing plaintext, including one with no record yet (for
 example right after upgrading), may hold edits, so decrypt asks
-`Overwrite? [y]es / [n]o / [d]iff`. Without a terminal it skips the file and
+`Conflict: <plaintext> - overwrite? [y]es / [n]o / [d]iff`. Without a terminal it skips the file and
 exits 1; `--force` overwrites without asking.
 
 Outside git there is no record, so differing plaintexts are overwritten.

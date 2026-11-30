@@ -91,3 +91,16 @@ func TestSummaryLine(t *testing.T) {
 		}
 	}
 }
+
+func TestColorDiff(t *testing.T) {
+	d := "--- local a\n+++ encrypted a\n@@ -1 +1 @@\n-old\n+new\n ctx\n"
+	want := ansiBold + "--- local a" + ansiReset + "\n" +
+		ansiBold + "+++ encrypted a" + ansiReset + "\n" +
+		ansiCyan + "@@ -1 +1 @@" + ansiReset + "\n" +
+		ansiRed + "-old" + ansiReset + "\n" +
+		ansiGreen + "+new" + ansiReset + "\n" +
+		" ctx\n"
+	if got := colorDiff(d); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

@@ -153,9 +153,13 @@ func TestNoKey(t *testing.T) {
 	}
 }
 
-type scriptedPrompter struct{ answers []Choice }
+type scriptedPrompter struct {
+	answers   []Choice
+	questions []string
+}
 
-func (s *scriptedPrompter) Confirm(string) (Choice, error) {
+func (s *scriptedPrompter) Confirm(q string) (Choice, error) {
+	s.questions = append(s.questions, q)
 	if len(s.answers) == 0 {
 		return ChoiceNo, errors.New("unexpected prompt")
 	}
@@ -196,9 +200,13 @@ func TestDecryptConflict(t *testing.T) {
 		t.Fatalf("non-interactive: %v\n%s", err, out)
 	}
 
-	out, err = decrypt(DecryptOptions{Ask: true, Prompter: &scriptedPrompter{answers: []Choice{ChoiceDiff, ChoiceNo}}})
+	prompter := &scriptedPrompter{answers: []Choice{ChoiceDiff, ChoiceNo}}
+	out, err = decrypt(DecryptOptions{Ask: true, Prompter: prompter})
 	if !errors.Is(err, ErrFailed) || p.read("secret.yaml") != local {
 		t.Fatalf("answered no: %v\n%s", err, out)
+	}
+	if q := "Conflict: secret.yaml - overwrite? [y]es / [n]o / [d]iff: "; len(prompter.questions) != 2 || prompter.questions[0] != q {
+		t.Fatalf("questions = %q, want %q twice", prompter.questions, q)
 	}
 	if !strings.Contains(out, "-password: local-edit") || !strings.Contains(out, "+password: hunter2") {
 		t.Fatalf("diff not shown:\n%s", out)

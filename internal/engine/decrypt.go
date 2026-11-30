@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/pmezard/go-difflib/difflib"
 
@@ -134,7 +135,11 @@ func (e *Engine) resolveConflict(p decryptPlan, opts DecryptOptions) (bool, erro
 	if opts.Prompter == nil {
 		return false, nil
 	}
-	q := fmt.Sprintf("%s differs from %s. Overwrite? [y]es / [n]o / [d]iff: ", p.entry.Plain, p.entry.Enc)
+	label := "Conflict"
+	if e.Color {
+		label = ansiBold + ansiRed + label + ansiReset
+	}
+	q := fmt.Sprintf("%s: %s - overwrite? [y]es / [n]o / [d]iff: ", label, p.entry.Plain)
 	for {
 		c, err := opts.Prompter.Confirm(q)
 		if err != nil {
@@ -146,7 +151,11 @@ func (e *Engine) resolveConflict(p decryptPlan, opts DecryptOptions) (bool, erro
 		case ChoiceNo:
 			return false, nil
 		case ChoiceDiff:
-			fmt.Fprint(e.Out, unifiedDiff(p.local, p.plain, "local "+p.entry.Plain, "encrypted "+p.entry.Enc))
+			d := unifiedDiff(p.local, p.plain, "local "+p.entry.Plain, "encrypted "+p.entry.Enc)
+			if e.Color {
+				d = colorDiff(d)
+			}
+			fmt.Fprint(e.Out, d)
 		}
 	}
 }
@@ -163,6 +172,33 @@ func unifiedDiff(a, b []byte, from, to string) string {
 		return err.Error() + "\n"
 	}
 	return s
+}
+
+// colorDiff colors a unified diff as git does: headers bold, hunk headers
+// cyan, deletions red and insertions green.
+func colorDiff(d string) string {
+	lines := strings.SplitAfter(d, "\n")
+	for i, l := range lines {
+		color := ""
+		switch {
+		case strings.HasPrefix(l, "---"), strings.HasPrefix(l, "+++"):
+			color = ansiBold
+		case strings.HasPrefix(l, "@@"):
+			color = ansiCyan
+		case strings.HasPrefix(l, "-"):
+			color = ansiRed
+		case strings.HasPrefix(l, "+"):
+			color = ansiGreen
+		}
+		if color != "" {
+			body, nl := strings.CutSuffix(l, "\n")
+			lines[i] = color + body + ansiReset
+			if nl {
+				lines[i] += "\n"
+			}
+		}
+	}
+	return strings.Join(lines, "")
 }
 
 func (e *Engine) planDecrypt(en files.Entry) decryptPlan {
