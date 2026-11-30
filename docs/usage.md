@@ -13,14 +13,7 @@ single Go binary that embeds [sops](https://github.com/getsops/sops), so the
 ## Install
 
 Download a binary for Linux or macOS (amd64 or arm64) from the
-[releases page](https://github.com/sun-asterisk-research/sopsman/releases),
-for example:
-
-```sh
-curl -sSfL -o sopsman https://github.com/sun-asterisk-research/sopsman/releases/download/v0.2.0/sopsman_linux_amd64
-chmod +x sopsman
-```
-
+[releases page](https://github.com/sun-asterisk-research/sopsman/releases).
 Each release has a `checksums.txt` with the SHA-256 checksums of its binaries.
 Or build from source:
 
