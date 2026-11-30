@@ -29,7 +29,12 @@ type Prompter interface {
 // DecryptOptions controls Decrypt.
 type DecryptOptions struct {
 	// Force overwrites locally modified plaintexts without asking.
-	Force    bool
+	Force bool
+	// Ask asks before overwriting any plaintext that differs from the
+	// encrypted content. Without it, only plaintexts edited since sopsman last
+	// synced them are asked about, which needs git to record what was synced;
+	// outside git, plaintexts are overwritten.
+	Ask      bool
 	Prompter Prompter
 }
 
@@ -46,14 +51,18 @@ type decryptPlan struct {
 
 // Decrypt writes the plaintext (mode 0600) of every entry the available keys can
 // decrypt. Entries without a key are skipped. When a local plaintext differs
-// from the encrypted content, the user is asked; without a prompter the file
-// is skipped and Decrypt returns ErrFailed, unless opts.Force is set.
+// from the encrypted content and may hold edits (see DecryptOptions.Ask), the
+// user is asked; without a prompter the file is skipped and Decrypt returns
+// ErrFailed, unless opts.Force is set.
 func (e *Engine) Decrypt(entries []files.Entry, opts DecryptOptions) error {
 	plans := parallel(e, entries, e.planDecrypt)
 	r := &changeReport{e: e}
+	base := e.loadBaseline()
+	defer base.save()
 	failed := false
 	for _, p := range plans {
 		en := p.entry
+		key := e.abs(en.Plain)
 		switch p.state {
 		case "":
 			if p.err != nil {
@@ -71,9 +80,14 @@ func (e *Engine) Decrypt(entries []files.Entry, opts DecryptOptions) error {
 				r.notice("error", en.Plain, err.Error())
 				continue
 			}
+			base.record(key, p.plain)
 			r.same(en.Plain)
 			continue
 		case "conflict":
+			// Outdated but unedited plaintexts are replaced without asking.
+			if !opts.Ask && (base == nil || base.matches(key, p.local)) {
+				break
+			}
 			ok, err := e.resolveConflict(p, opts)
 			if err != nil {
 				r.print()
@@ -90,6 +104,7 @@ func (e *Engine) Decrypt(entries []files.Entry, opts DecryptOptions) error {
 			r.notice("error", en.Plain, err.Error())
 			continue
 		}
+		base.record(key, p.plain)
 		note := ""
 		if p.local == nil {
 			note = "new"

@@ -82,11 +82,19 @@ type Rule struct {
 	Options    `yaml:",inline"`
 }
 
+// DecryptSettings configures the decrypt command.
+type DecryptSettings struct {
+	// Ask asks before overwriting any plaintext that differs from its
+	// encrypted file, not only plaintexts edited since they were last synced.
+	Ask bool `yaml:"ask"`
+}
+
 // Config is the parsed sopsman.yml.
 type Config struct {
 	Recipients map[string]Recipient `yaml:"recipients"`
 	Groups     map[string][]string  `yaml:"groups"`
 	Rules      []Rule               `yaml:"rules"`
+	Decrypt    DecryptSettings      `yaml:"decrypt"`
 
 	// Path is the absolute path of the loaded config file.
 	Path string `yaml:"-"`

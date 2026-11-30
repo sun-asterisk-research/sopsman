@@ -573,12 +573,28 @@ func TestE2E(t *testing.T) {
 		if !strings.Contains(out, "encrypted file is newer than your plaintext") || read(t, filepath.Join(repo, secrets[plain])) != pulled {
 			t.Fatalf("stale plaintext was encrypted:\n%s", out)
 		}
+		// Our plaintext is what we last encrypted, so it is only outdated.
+		out = e.must(0, repo, "alice", "decrypt", plain)
+		if !strings.Contains(read(t, local), "team@example.com") || statRows(out, plain) != 1 {
+			t.Fatalf("decrypt did not take the teammate's version:\n%s", out)
+		}
+
+		// A local edit made after syncing is not overwritten without asking.
+		if err := os.WriteFile(local, []byte(read(t, local)+"LOCAL_EDIT=1\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(strings.Replace(read(t, p), "team@example.com", "ops@example.com", 1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		e.must(0, teammate, "alice", "encrypt", plain)
+		e.git(teammate, "commit", "-qam", "second teammate change")
+		e.git(repo, "pull", "-q", teammate, "main")
 		out = e.must(1, repo, "alice", "decrypt", plain)
-		if !strings.Contains(out, "local changes not overwritten") {
-			t.Fatalf("decrypt overwrote local plaintext without a terminal:\n%s", out)
+		if !strings.Contains(out, "local changes not overwritten") || !strings.Contains(read(t, local), "LOCAL_EDIT=1") {
+			t.Fatalf("decrypt overwrote a local edit without a terminal:\n%s", out)
 		}
 		e.must(0, repo, "alice", "decrypt", "--force", plain)
-		if !strings.Contains(read(t, local), "team@example.com") {
+		if !strings.Contains(read(t, local), "ops@example.com") {
 			t.Fatal("decrypt --force did not take the teammate's version")
 		}
 		if out := e.must(0, repo, "alice", "encrypt", plain); out != "no changes; 1 unchanged\n" {

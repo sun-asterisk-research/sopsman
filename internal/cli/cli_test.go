@@ -75,8 +75,25 @@ func TestCLI(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "a/secret.yaml"), []byte("k: local\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if out, code := run(t, "decrypt", "--ask"); code != 1 || !strings.Contains(out, "local changes not overwritten") {
+		t.Fatalf("decrypt --ask conflict: %d\n%s", code, out)
+	}
+	cfg := filepath.Join(root, "sopsman.yml")
+	orig, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, append(orig, "decrypt: { ask: true }\n"...), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if out, code := run(t, "decrypt"); code != 1 || !strings.Contains(out, "local changes not overwritten") {
-		t.Fatalf("decrypt conflict: %d\n%s", code, out)
+		t.Fatalf("decrypt.ask conflict: %d\n%s", code, out)
+	}
+	if out, code := run(t, "decrypt", "--ask=false"); code != 0 || !strings.Contains(out, "a/secret.yaml | 2 +-") {
+		t.Fatalf("--ask=false overrides config: %d\n%s", code, out)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a/secret.yaml"), []byte("k: local\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
 	if out, code := run(t, "decrypt", "--force"); code != 0 {
 		t.Fatalf("decrypt --force: %d\n%s", code, out)

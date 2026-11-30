@@ -14,6 +14,8 @@ import (
 type encryptPlan struct {
 	entry  files.Entry
 	result *secret.Result
+	// plain is the local plaintext, nil when absent.
+	plain []byte
 	// before and after are the normalized plaintext the encrypted file held
 	// and will hold; before is nil for a new encrypted file.
 	before, after []byte
@@ -41,6 +43,8 @@ type EncryptOptions struct {
 func (e *Engine) Encrypt(entries []files.Entry, opts EncryptOptions) error {
 	plans := parallel(e, entries, func(en files.Entry) encryptPlan { return e.planEncrypt(en, opts) })
 	r := &changeReport{e: e}
+	base := e.loadBaseline()
+	defer base.save()
 	failed := false
 	for _, p := range plans {
 		en := p.entry
@@ -56,12 +60,18 @@ func (e *Engine) Encrypt(entries []files.Entry, opts EncryptOptions) error {
 		case p.result == nil:
 			// No plaintext: nothing to encrypt.
 		case p.result.Action == secret.Unchanged:
+			if p.plain != nil {
+				base.record(e.abs(en.Plain), p.plain)
+			}
 			r.same(en.Plain)
 		default:
 			if err := writeFile(e.abs(en.Enc), p.result.Output, 0o644); err != nil {
 				failed = true
 				r.notice("error", en.Plain, err.Error())
 				continue
+			}
+			if p.plain != nil {
+				base.record(e.abs(en.Plain), p.plain)
 			}
 			r.changed(en.Plain, p.before, p.after, e.changeNote(p.result))
 		}
@@ -100,6 +110,7 @@ func (e *Engine) planEncrypt(en files.Entry, opts EncryptOptions) encryptPlan {
 		p.err = err
 		return p
 	}
+	p.plain = plain
 	enc, err := files.ReadOptional(e.abs(en.Enc))
 	if err != nil || (plain == nil && enc == nil) {
 		p.err = err

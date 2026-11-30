@@ -182,14 +182,21 @@ func TestDecryptConflict(t *testing.T) {
 	}
 
 	local := "token: abc\npassword: local-edit\n"
-	p.write("secret.yaml", local)
 
-	out, err := decrypt(DecryptOptions{})
+	// Outside git nothing records what was synced, so differing plaintexts
+	// are overwritten unless asking is opted into.
+	p.write("secret.yaml", local)
+	if out, err := decrypt(DecryptOptions{}); err != nil || p.read("secret.yaml") != secretYAML {
+		t.Fatalf("default outside git: %v\n%s", err, out)
+	}
+
+	p.write("secret.yaml", local)
+	out, err := decrypt(DecryptOptions{Ask: true})
 	if !errors.Is(err, ErrFailed) || p.read("secret.yaml") != local || !strings.Contains(out, "local changes not overwritten") {
 		t.Fatalf("non-interactive: %v\n%s", err, out)
 	}
 
-	out, err = decrypt(DecryptOptions{Prompter: &scriptedPrompter{answers: []Choice{ChoiceDiff, ChoiceNo}}})
+	out, err = decrypt(DecryptOptions{Ask: true, Prompter: &scriptedPrompter{answers: []Choice{ChoiceDiff, ChoiceNo}}})
 	if !errors.Is(err, ErrFailed) || p.read("secret.yaml") != local {
 		t.Fatalf("answered no: %v\n%s", err, out)
 	}
@@ -197,13 +204,67 @@ func TestDecryptConflict(t *testing.T) {
 		t.Fatalf("diff not shown:\n%s", out)
 	}
 
-	if _, err := decrypt(DecryptOptions{Prompter: &scriptedPrompter{answers: []Choice{ChoiceYes}}}); err != nil || p.read("secret.yaml") != secretYAML {
+	if _, err := decrypt(DecryptOptions{Ask: true, Prompter: &scriptedPrompter{answers: []Choice{ChoiceYes}}}); err != nil || p.read("secret.yaml") != secretYAML {
 		t.Fatalf("answered yes: %v", err)
 	}
 
 	p.write("secret.yaml", local)
-	if _, err := decrypt(DecryptOptions{Force: true}); err != nil || p.read("secret.yaml") != secretYAML {
+	if _, err := decrypt(DecryptOptions{Ask: true, Force: true}); err != nil || p.read("secret.yaml") != secretYAML {
 		t.Fatalf("force: %v", err)
+	}
+}
+
+// In git, decrypt replaces plaintexts that are only outdated and asks about
+// plaintexts edited since sopsman last synced them.
+func TestDecryptBaseline(t *testing.T) {
+	alice := testutil.NewIdentity(t)
+	testutil.UseIdentities(t, alice)
+	p := newProject(t, configFor(alice), map[string]string{"secret.yaml": "v: 1\n"})
+	if out, err := exec.Command("git", "-C", p.root, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	decrypt := func() (string, error) {
+		return p.run(func(es []files.Entry) error { return p.eng.Decrypt(es, DecryptOptions{}) })
+	}
+	if _, err := p.run(p.encrypt); err != nil {
+		t.Fatal(err)
+	}
+	v1 := p.read("secret.enc.yaml")
+	p.write("secret.yaml", "v: 2\n")
+	if _, err := p.run(p.encrypt); err != nil {
+		t.Fatal(err)
+	}
+
+	// The encrypted file moves to other content (as after a pull) while the
+	// plaintext is still what was last encrypted: it is replaced silently.
+	p.write("secret.enc.yaml", v1)
+	if out, err := decrypt(); err != nil || p.read("secret.yaml") != "v: 1\n" {
+		t.Fatalf("outdated plaintext: %v\n%s", err, out)
+	}
+
+	// The decrypted content becomes the baseline, so a later edit is guarded.
+	p.write("secret.yaml", "v: 3\n")
+	if out, err := p.run(p.encrypt); err != nil || !strings.Contains(out, "1 file changed") {
+		t.Fatalf("encrypt edit: %v\n%s", err, out)
+	}
+	p.write("secret.enc.yaml", v1)
+	p.write("secret.yaml", "v: 4\n")
+	out, err := decrypt()
+	if !errors.Is(err, ErrFailed) || p.read("secret.yaml") != "v: 4\n" || !strings.Contains(out, "local changes not overwritten") {
+		t.Fatalf("edited plaintext: %v\n%s", err, out)
+	}
+
+	// Without a recorded baseline, a differing plaintext may hold edits.
+	gitDir, err := exec.Command("git", "-C", p.root, "rev-parse", "--absolute-git-dir").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(strings.TrimSpace(string(gitDir)), "sopsman")); err != nil {
+		t.Fatal(err)
+	}
+	p.write("secret.yaml", "v: 3\n")
+	if _, err := decrypt(); !errors.Is(err, ErrFailed) || p.read("secret.yaml") != "v: 3\n" {
+		t.Fatalf("no baseline: %v", err)
 	}
 }
 

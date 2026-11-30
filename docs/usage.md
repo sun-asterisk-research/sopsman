@@ -7,8 +7,8 @@ single Go binary that embeds [sops](https://github.com/getsops/sops), so the
 - `encrypt` rewrites an `.enc` file only when its content, recipients or
   options changed, and keeps the ciphertext of unchanged values, so git diffs
   show only what changed.
-- `decrypt` decrypts only the files you have a key for and never silently
-  overwrites local edits.
+- `decrypt` decrypts only the files you have a key for and, in a git
+  repository, never silently overwrites local edits.
 
 ## Install
 
@@ -74,6 +74,9 @@ file with no extension, such as `dir/htpasswd`, is encrypted to
 `dir/htpasswd.enc`. Add the plaintext names to `.gitignore`; `sopsman check`
 verifies that you did.
 
+**Decrypt.** `decrypt: { ask: true }` makes `decrypt` ask before overwriting
+any plaintext that differs from its encrypted file (see [decrypt](#decrypt)).
+
 **Formats.** The format comes from the file extension only, exactly as in the
 sops CLI, Flux and helm-secrets. `.yaml`/`.yml`, `.json`, `.env` and `.ini` are
 encrypted value by value; every other file is encrypted as one binary blob. To
@@ -88,7 +91,7 @@ matching secrets.
 | Command | What it does |
 |---|---|
 | `sopsman encrypt [paths] [--force]` | Encrypts plaintexts whose content, recipients or options changed. |
-| `sopsman decrypt [paths] [--force]` | Decrypts every file you have a key for, writing plaintext with mode 0600. |
+| `sopsman decrypt [paths] [--force] [--ask]` | Decrypts every file you have a key for, writing plaintext with mode 0600. |
 | `sopsman check [paths]` | Writes nothing; exits 1 on any problem (see below). |
 | `sopsman status [paths]` | Shows each file's rule, recipients, plaintext and encrypted state, and whether you can decrypt it. |
 | `sopsman recipient add NAME --age KEY [-g GROUP]...` | Adds a recipient to the config, and to the given groups. |
@@ -150,10 +153,22 @@ file from its decrypted content without writing a plaintext.
 ### decrypt
 
 Each written plaintext is a row, marked `(new)` when no local file existed.
-When a local plaintext differs from the encrypted content, decrypt asks
+A local plaintext that differs from the encrypted content is either outdated
+(typically you pulled a teammate's newer version) or holds edits you have not
+encrypted yet. In a git repository, sopsman tells them apart: it records a
+hash of every plaintext it writes, finds unchanged or encrypts, in
+`sopsman/baseline.json` inside the git directory (per worktree, never
+committed). A plaintext that still matches its record is outdated and is
+replaced. Any other differing plaintext, including one with no record yet (for
+example right after upgrading), may hold edits, so decrypt asks
 `Overwrite? [y]es / [n]o / [d]iff`. Without a terminal it skips the file and
-exits 1; `--force` overwrites without asking. A local file that differs only in
-formatting is overwritten without asking.
+exits 1; `--force` overwrites without asking.
+
+Outside git there is no record, so differing plaintexts are overwritten.
+`--ask`, or `decrypt.ask: true` in `sopsman.yml`, asks for every plaintext that
+differs, in git or not; `--ask=false` overrides the config for one run. A
+local file that differs only in formatting is always overwritten without
+asking.
 
 ### check
 

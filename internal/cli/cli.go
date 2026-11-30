@@ -67,20 +67,26 @@ func newRoot(stdin io.Reader, stdout io.Writer) *cobra.Command {
 	root.PersistentFlags().BoolVarP(&g.verbose, "verbose", "v", false, "list unchanged files and files without a key, with full key errors")
 	root.PersistentFlags().BoolVar(&g.debug, "debug", false, "show sops debug logs")
 
-	var force bool
+	var force, ask bool
 	decrypt := &cobra.Command{
 		Use:   "decrypt [paths...]",
 		Short: "Decrypt every encrypted file you have a key for",
 		Long: `Decrypt every encrypted file you have a key for, writing plaintext with mode 0600.
-Files you have no key for are skipped. When a local plaintext has changes that
-the encrypted file does not, you are asked whether to overwrite it; without a
-terminal the file is skipped and the command fails, unless --force is given.`,
+Files you have no key for are skipped. In a git repository, a plaintext you
+edited since sopsman last wrote or encrypted it is not overwritten silently:
+you are asked, and without a terminal the file is skipped and the command
+fails, unless --force is given. A plaintext that is merely outdated is
+replaced. --ask (or decrypt.ask in sopsman.yml) asks for every plaintext that
+differs, also outside git.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e, entries, err := g.setup(stdout, args)
 			if err != nil {
 				return err
 			}
-			opts := engine.DecryptOptions{Force: force}
+			opts := engine.DecryptOptions{Force: force, Ask: e.Config.Decrypt.Ask}
+			if cmd.Flags().Changed("ask") {
+				opts.Ask = ask
+			}
 			if f, ok := stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
 				opts.Prompter = &linePrompter{in: bufio.NewReader(stdin), out: stdout}
 			}
@@ -88,6 +94,7 @@ terminal the file is skipped and the command fails, unless --force is given.`,
 		},
 	}
 	decrypt.Flags().BoolVarP(&force, "force", "f", false, "overwrite locally modified plaintexts without asking")
+	decrypt.Flags().BoolVar(&ask, "ask", false, "ask before overwriting any plaintext that differs (default from decrypt.ask in sopsman.yml)")
 
 	var forceEncrypt bool
 	encrypt := &cobra.Command{
