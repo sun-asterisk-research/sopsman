@@ -172,7 +172,23 @@ Exits 1 when any of these is true:
 - a plaintext has no encrypted file;
 - an encrypted file's recipients or options do not match the config;
 - a plaintext you can decrypt differs from its encrypted file;
-- a plaintext path is tracked by git or not covered by `.gitignore`.
+- a plaintext path is tracked by git or not covered by `.gitignore`;
+- an encrypted path is not tracked by git but is covered by `.gitignore`, so
+  it would never be committed. This is reported before the first `encrypt`
+  too. An encrypted file that is already tracked is still committed when it
+  changes, so it is not reported.
+
+Without path arguments, `check` also warns about rules that never apply:
+
+```text
+  warning    rule 4 matches no file
+  warning    rule 3 is never used: its files all match rule 1 first
+12 files checked, 0 problems, 2 warnings
+```
+
+Warnings do not change the exit code. They are skipped when paths are given,
+because they need the whole tree. Use [`match`](#match) to see which rule a
+path selects.
 
 `check` also works in git hooks, including in linked worktrees. If git is
 missing or fails, `check` prints a warning that the gitignore checks were

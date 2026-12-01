@@ -122,12 +122,17 @@ encrypted file (for example after pulling a newer version) is refused unless
 		&cobra.Command{
 			Use:   "check [paths...]",
 			Short: "Fail if any encrypted file is missing or stale, or a plaintext could leak into git",
+			Long: `Write nothing, and exit 1 when an encrypted file is missing or stale, a
+plaintext you can decrypt differs from its encrypted file, a plaintext is
+tracked by git or not gitignored, or an untracked encrypted file is gitignored.
+Without paths, also warn about rules that match no file or whose files all
+match earlier rules; warnings do not change the exit code.`,
 			RunE: func(cmd *cobra.Command, args []string) error {
 				e, entries, err := g.setup(stdout, stdout, args)
 				if err != nil {
 					return err
 				}
-				return e.Check(entries)
+				return e.Check(entries, engine.CheckOptions{RuleWarnings: len(args) == 0})
 			},
 		},
 		newStatusCmd(g, stdout),

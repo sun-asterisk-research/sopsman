@@ -76,6 +76,10 @@ func (p *project) entries() []files.Entry {
 
 func (p *project) encrypt(es []files.Entry) error { return p.eng.Encrypt(es, EncryptOptions{}) }
 
+func (p *project) check(es []files.Entry) error {
+	return p.eng.Check(es, CheckOptions{RuleWarnings: true})
+}
+
 // run executes fn, returning its error and the output it printed.
 func (p *project) run(fn func([]files.Entry) error) (string, error) {
 	p.out.Reset()
@@ -321,7 +325,7 @@ func TestCheck(t *testing.T) {
 	}
 	gitCmd("init", "-q")
 
-	out, err := p.run(p.eng.Check)
+	out, err := p.run(p.check)
 	if !errors.Is(err, ErrFailed) || !strings.Contains(out, "secret.yaml (not encrypted)") {
 		t.Fatalf("missing encryption: %v\n%s", err, out)
 	}
@@ -329,12 +333,12 @@ func TestCheck(t *testing.T) {
 	if _, err := p.run(p.encrypt); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := p.run(p.eng.Check); err != nil {
+	if out, err := p.run(p.check); err != nil {
 		t.Fatalf("clean check: %v\n%s", err, out)
 	}
 
 	p.write("secret.yaml", "token: drifted\n")
-	out, err = p.run(p.eng.Check)
+	out, err = p.run(p.check)
 	if !errors.Is(err, ErrFailed) || !strings.Contains(out, "plaintext differs") {
 		t.Fatalf("drift: %v\n%s", err, out)
 	}
@@ -342,7 +346,7 @@ func TestCheck(t *testing.T) {
 
 	p.write("sopsman.yml", configFor(alice, bob))
 	p.reload()
-	out, err = p.run(p.eng.Check)
+	out, err = p.run(p.check)
 	if !errors.Is(err, ErrFailed) || !strings.Contains(out, "stale recipients +bob") {
 		t.Fatalf("stale recipients: %v\n%s", err, out)
 	}
@@ -350,13 +354,13 @@ func TestCheck(t *testing.T) {
 	p.reload()
 
 	p.write(".gitignore", "")
-	out, err = p.run(p.eng.Check)
+	out, err = p.run(p.check)
 	if !errors.Is(err, ErrFailed) || !strings.Contains(out, "plaintext is not gitignored") {
 		t.Fatalf("not ignored: %v\n%s", err, out)
 	}
 	gitCmd("add", "secret.yaml")
 	p.write(".gitignore", "secret.*\n!*.enc.*\n")
-	out, err = p.run(p.eng.Check)
+	out, err = p.run(p.check)
 	if !errors.Is(err, ErrFailed) || !strings.Contains(out, "plaintext is tracked by git") {
 		t.Fatalf("tracked: %v\n%s", err, out)
 	}
@@ -473,7 +477,7 @@ func TestCheckInsideGitHook(t *testing.T) {
 	run("add", "-f", "infra/secret.yaml")
 
 	t.Setenv("GIT_DIR", filepath.Join(repo, ".git"))
-	out, err := p.run(p.eng.Check)
+	out, err := p.run(p.check)
 	if !errors.Is(err, ErrFailed) || !strings.Contains(out, "plaintext is tracked by git") {
 		t.Fatalf("check in hook env: %v\n%s", err, out)
 	}
@@ -614,5 +618,72 @@ func TestStatusFiltersAndJSON(t *testing.T) {
 	}
 	if _, err := status(StatusOptions{Recipient: "mallory"}); err == nil || !strings.Contains(err.Error(), `"mallory"`) {
 		t.Fatalf("unknown recipient: %v", err)
+	}
+}
+
+// An encrypted file hidden by .gitignore is never committed; check must say
+// so before the first encrypt, and stop once the file is tracked.
+func TestCheckGitignoredEncryptedFile(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	alice := testutil.NewIdentity(t)
+	testutil.UseIdentities(t, alice)
+	p := newProject(t, configFor(alice), map[string]string{
+		".gitignore":  "secret*\n",
+		"secret.yaml": secretYAML,
+	})
+	gitCmd := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", p.root}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	gitCmd("init", "-q")
+	const msg = "secret.enc.yaml (encrypted file is gitignored; it will not be committed)"
+
+	out, err := p.run(p.check)
+	if !errors.Is(err, ErrFailed) || !strings.Contains(out, msg) {
+		t.Fatalf("before encrypt: %v\n%s", err, out)
+	}
+	if _, err := p.run(p.encrypt); err != nil {
+		t.Fatal(err)
+	}
+	out, err = p.run(p.check)
+	if !errors.Is(err, ErrFailed) || !strings.Contains(out, msg) || !strings.HasSuffix(out, "1 files checked, 1 problems\n") {
+		t.Fatalf("after encrypt: %v\n%s", err, out)
+	}
+	gitCmd("add", "-f", "secret.enc.yaml")
+	if out, err := p.run(p.check); err != nil {
+		t.Fatalf("tracked encrypted file: %v\n%s", err, out)
+	}
+}
+
+func TestCheckRuleWarnings(t *testing.T) {
+	alice := testutil.NewIdentity(t)
+	testutil.UseIdentities(t, alice)
+	cfg := "recipients:\n  alice: { age: " + alice.Recipient + " }\n" +
+		"rules:\n" +
+		"  - files: [\"a/**/secret*.*\"]\n    recipients: [alice]\n" +
+		"  - files: [\"b/**/secret*.*\"]\n    recipients: [alice]\n" +
+		"  - files: [\"a/x/*\", \"b/*\"]\n    recipients: [alice]\n" +
+		"  - files: [\"c/**/sercet*.*\"]\n    recipients: [alice]\n" +
+		"  - files: [\"a/x/secret.enc.yaml\"]\n    recipients: [alice]\n"
+	p := newProject(t, cfg, map[string]string{"a/x/secret.yaml": secretYAML, "b/secret.yaml": secretYAML})
+	if _, err := p.run(p.encrypt); err != nil {
+		t.Fatal(err)
+	}
+	out, err := p.run(p.check)
+	want := "  warning    rule 3 is never used: its files all match rules 1, 2 first\n" +
+		"  warning    rule 4 matches no file\n" +
+		"  warning    rule 5 is never used: its files all match rule 1 first\n" +
+		"2 files checked, 0 problems, 3 warnings\n"
+	if err != nil || out != want {
+		t.Fatalf("rule warnings: %v\n%s", err, out)
+	}
+	out, err = p.run(func(es []files.Entry) error { return p.eng.Check(es, CheckOptions{}) })
+	if err != nil || out != "2 files checked, 0 problems\n" {
+		t.Fatalf("without rule warnings: %v\n%s", err, out)
 	}
 }

@@ -93,11 +93,20 @@ func (e *Engine) inspect(en files.Entry) fileState {
 	return s
 }
 
+// CheckOptions controls Check.
+type CheckOptions struct {
+	// RuleWarnings warns about rules that match no file or whose files all
+	// belong to earlier rules. It needs every entry, so it is meaningless
+	// when the entries were narrowed to paths.
+	RuleWarnings bool
+}
+
 // Check reports, without writing anything, every entry whose encrypted file is
 // missing or stale, whose plaintext (when decryptable) differs from the
-// encrypted content, or whose plaintext is tracked by git or not gitignored.
-// It returns ErrFailed if any problem was found.
-func (e *Engine) Check(entries []files.Entry) error {
+// encrypted content, whose plaintext is tracked by git or not gitignored, or
+// whose untracked encrypted file is gitignored. It returns ErrFailed if any
+// problem was found; rule warnings do not fail.
+func (e *Engine) Check(entries []files.Entry, opts CheckOptions) error {
 	states := parallel(e, entries, e.inspect)
 	git, skipped, err := e.gitState(entries)
 	if err != nil {
@@ -132,13 +141,62 @@ func (e *Engine) Check(entries []files.Entry) error {
 			} else if !git.ignored[en.Plain] {
 				report(en.Plain, "plaintext is not gitignored")
 			}
+			// A tracked file is still committed when it changes.
+			if !git.tracked[en.Enc] && git.ignored[en.Enc] {
+				report(en.Enc, "encrypted file is gitignored; it will not be committed")
+			}
 		}
 	}
-	fmt.Fprintf(e.Out, "%d files checked, %d problems\n", len(states), problems)
+	var warnings []string
+	if opts.RuleWarnings {
+		warnings = e.ruleWarnings(entries)
+	}
+	for _, w := range warnings {
+		e.line("warning", w, "")
+	}
+	summary := fmt.Sprintf("%d files checked, %d problems", len(states), problems)
+	if len(warnings) > 0 {
+		summary += fmt.Sprintf(", %d %s", len(warnings), plural(len(warnings), "warning", "warnings"))
+	}
+	fmt.Fprintln(e.Out, summary)
 	if problems > 0 {
 		return ErrFailed
 	}
 	return nil
+}
+
+// ruleWarnings describes rules that manage no entry: those no entry matches,
+// and those whose every matching entry belongs to an earlier rule. Discovery
+// keeps every file any rule matches, so the entries are all such files.
+func (e *Engine) ruleWarnings(entries []files.Entry) []string {
+	matched := make([]bool, len(e.Config.Rules))
+	used := make([]bool, len(e.Config.Rules))
+	firsts := make([][]int, len(e.Config.Rules))
+	for _, en := range entries {
+		used[en.Rule] = true
+		for _, i := range files.MatchingRules(e.Config.Rules, en.Plain, en.Enc) {
+			matched[i] = true
+			if !slices.Contains(firsts[i], en.Rule) {
+				firsts[i] = append(firsts[i], en.Rule)
+			}
+		}
+	}
+	var out []string
+	for i := range e.Config.Rules {
+		switch {
+		case !matched[i]:
+			out = append(out, fmt.Sprintf("rule %d matches no file", i+1))
+		case !used[i]:
+			slices.Sort(firsts[i])
+			var names []string
+			for _, r := range firsts[i] {
+				names = append(names, fmt.Sprint(r+1))
+			}
+			out = append(out, fmt.Sprintf("rule %d is never used: its files all match %s %s first",
+				i+1, plural(len(names), "rule", "rules"), strings.Join(names, ", ")))
+		}
+	}
+	return out
 }
 
 type gitState struct {
@@ -146,7 +204,8 @@ type gitState struct {
 	ignored map[string]bool
 }
 
-// gitState returns which plaintext paths are tracked and which are ignored.
+// gitState returns which plaintext and encrypted paths are tracked and which
+// are ignored.
 // It returns nil state and a non-empty reason when the git checks cannot run;
 // the reason is empty when the config root is simply not in a git work tree.
 func (e *Engine) gitState(entries []files.Entry) (*gitState, string, error) {
@@ -166,7 +225,7 @@ func (e *Engine) gitState(entries []files.Entry) (*gitState, string, error) {
 	}
 	var paths []string
 	for _, en := range entries {
-		paths = append(paths, en.Plain)
+		paths = append(paths, en.Plain, en.Enc)
 	}
 
 	// Paths are relative to the config root, which is git's working directory.

@@ -241,3 +241,23 @@ func TestMatch(t *testing.T) {
 		t.Fatalf("match without paths: %d\n%s", code, out)
 	}
 }
+
+// Rule warnings need the whole tree, so check skips them for narrowed paths.
+func TestCheckRuleWarningsOnlyWithoutPaths(t *testing.T) {
+	alice := testutil.NewIdentity(t)
+	testutil.UseIdentities(t, alice)
+	setupProject(t, map[string]string{
+		"sopsman.yml": "recipients:\n  alice: { age: " + alice.Recipient + " }\n" +
+			"rules:\n  - files: [\"a/*\"]\n    recipients: [alice]\n  - files: [\"typo/*\"]\n    recipients: [alice]\n",
+		"a/secret.yaml": "k: v\n",
+	})
+	if out, code := run(t, "encrypt"); code != 0 {
+		t.Fatalf("encrypt: %d\n%s", code, out)
+	}
+	if out, code := run(t, "check"); code != 0 || !strings.Contains(out, "rule 2 matches no file") || !strings.HasSuffix(out, ", 1 warning\n") {
+		t.Fatalf("check: %d\n%s", code, out)
+	}
+	if out, code := run(t, "check", "a"); code != 0 || strings.Contains(out, "warning") {
+		t.Fatalf("check a: %d\n%s", code, out)
+	}
+}
