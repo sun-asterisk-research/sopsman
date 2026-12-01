@@ -111,16 +111,50 @@ func Discover(root string, rules []config.Rule, exclude ...string) ([]Entry, err
 }
 
 func matchRule(rules []config.Rule, paths ...string) int {
+	if m := MatchRules(rules, paths...); len(m) > 0 {
+		return m[0].Rule
+	}
+	return -1
+}
+
+// RuleMatch is a rule matching a path, with the first of its globs that
+// matched.
+type RuleMatch struct {
+	Rule int
+	Glob string
+}
+
+// MatchRules returns, in rule order, every rule with a glob matching any of
+// the paths. The first one is the rule that manages them.
+func MatchRules(rules []config.Rule, paths ...string) []RuleMatch {
+	var out []RuleMatch
 	for i, r := range rules {
-		for _, g := range r.Files {
-			for _, p := range paths {
-				if ok, _ := doublestar.Match(g, p); ok {
-					return i
-				}
+		if g, ok := matchGlob(r.Files, paths); ok {
+			out = append(out, RuleMatch{Rule: i, Glob: g})
+		}
+	}
+	return out
+}
+
+// MatchingRules returns the indexes of every rule matching any of the paths,
+// in rule order.
+func MatchingRules(rules []config.Rule, paths ...string) []int {
+	var out []int
+	for _, m := range MatchRules(rules, paths...) {
+		out = append(out, m.Rule)
+	}
+	return out
+}
+
+func matchGlob(globs, paths []string) (string, bool) {
+	for _, g := range globs {
+		for _, p := range paths {
+			if ok, _ := doublestar.Match(g, p); ok {
+				return g, true
 			}
 		}
 	}
-	return -1
+	return "", false
 }
 
 // Filter keeps entries whose plaintext or encrypted path equals, or lies under,
@@ -132,14 +166,11 @@ func Filter(entries []Entry, root, cwd string, paths []string) ([]Entry, error) 
 	}
 	var prefixes []string
 	for _, p := range paths {
-		if !filepath.IsAbs(p) {
-			p = filepath.Join(cwd, p)
+		rel, err := Rel(root, cwd, p)
+		if err != nil {
+			return nil, err
 		}
-		rel, err := filepath.Rel(root, p)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return nil, fmt.Errorf("path %q is outside the config directory %s", p, root)
-		}
-		prefixes = append(prefixes, filepath.ToSlash(rel))
+		prefixes = append(prefixes, rel)
 	}
 	var out []Entry
 	for _, e := range entries {
@@ -151,6 +182,19 @@ func Filter(entries []Entry, root, cwd string, paths []string) ([]Entry, error) 
 		}
 	}
 	return out, nil
+}
+
+// Rel resolves p against cwd and returns it slash-separated and relative to
+// root, or an error when it lies outside root.
+func Rel(root, cwd, p string) (string, error) {
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(cwd, p)
+	}
+	rel, err := filepath.Rel(root, p)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("path %q is outside the config directory %s", p, root)
+	}
+	return filepath.ToSlash(rel), nil
 }
 
 func under(p, prefix string) bool {

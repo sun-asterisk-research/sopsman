@@ -87,6 +87,7 @@ matching secrets.
 | `sopsman decrypt [paths] [--force] [--ask]` | Decrypts every file you have a key for, writing plaintext with mode 0600. |
 | `sopsman check [paths]` | Writes nothing; exits 1 on any problem (see below). |
 | `sopsman status [paths] [--decryptable] [--recipient NAME] [--problems] [--json]` | Shows each file's rule, recipients, plaintext and encrypted state, and whether you can decrypt it (see [status](#status)). |
+| `sopsman match PATH...` | Shows which rule manages each path, and why (see [match](#match)). |
 | `sopsman recipient add NAME --age KEY [-g GROUP]...` | Adds a recipient to the config, and to the given groups. |
 | `sopsman recipient remove NAME` | Removes a recipient and every reference to it. |
 
@@ -224,6 +225,26 @@ It never contains secret content.
   the first line of the error.
 - `files` is `[]` when nothing matches. `version` changes only when a field
   is removed or changes meaning.
+
+### match
+
+`match` explains how the rules treat each path, before you create the file
+or when a rule does not behave as expected. A path may be a plaintext or an
+encrypted name and need not exist. No file or key is read.
+
+```text
+$ sopsman match apps/production/web/secret.yaml apps/dev/foo.yaml
+apps/production/web/secret.yaml
+  rule 1  {apps,infrastructure}/production/**/{secret,values}*.*
+  encrypted as apps/production/web/secret.enc.yaml
+  recipients alice, bob, fluxcd-production
+  also matches rule 2 (not used: rule 1 comes first)
+apps/dev/foo.yaml
+  no rule matches
+```
+
+It exits 1 when any path matches no rule, lies outside the config directory,
+or is the config file itself.
 
 ### Changing recipients
 

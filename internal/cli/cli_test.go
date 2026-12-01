@@ -193,3 +193,51 @@ func TestStatusJSONKeepsStdoutParseable(t *testing.T) {
 		t.Fatalf("status --recipient nobody: %d\n%s", code, out)
 	}
 }
+
+func TestMatch(t *testing.T) {
+	alice, bob := testutil.NewIdentity(t), testutil.NewIdentity(t)
+	root := setupProject(t, map[string]string{
+		"sopsman.yml": "recipients:\n  alice: { age: " + alice.Recipient + " }\n  bob: { age: " + bob.Recipient + " }\n" +
+			"groups:\n  team: [alice, bob]\n" +
+			"rules:\n" +
+			"  - files: [\"*.yml\", \"{apps,infra}/production/**/secret*.*\"]\n    recipients: [team]\n" +
+			"  - files: [\"apps/**/secret*.yaml\"]\n    recipients: [alice]\n" +
+			"  - files: [\"apps/production/web/*\"]\n    recipients: [bob]\n",
+		"apps/production/web/secret.yaml": "k: v\n",
+	})
+
+	out, code := run(t, "match", "apps/production/web/secret.yaml")
+	want := "apps/production/web/secret.yaml\n" +
+		"  rule 1  {apps,infra}/production/**/secret*.*\n" +
+		"  encrypted as apps/production/web/secret.enc.yaml\n" +
+		"  recipients alice, bob\n" +
+		"  also matches rules 2, 3 (not used: rule 1 comes first)\n"
+	if code != 0 || out != want {
+		t.Fatalf("match: %d\n%s", code, out)
+	}
+
+	// An encrypted name that does not exist yet, given from a subdirectory.
+	t.Chdir(filepath.Join(root, "apps"))
+	out, code = run(t, "match", "staging/secret.enc.yaml")
+	want = "apps/staging/secret.yaml\n" +
+		"  rule 2  apps/**/secret*.yaml\n" +
+		"  encrypted as apps/staging/secret.enc.yaml\n" +
+		"  recipients alice\n"
+	if code != 0 || out != want {
+		t.Fatalf("match encrypted path: %d\n%s", code, out)
+	}
+
+	out, code = run(t, "match", "staging/secret.yaml", "dev/foo.yaml")
+	if code != 1 || !strings.HasSuffix(out, "apps/dev/foo.yaml\n  no rule matches\n") || !strings.Contains(out, "rule 2") {
+		t.Fatalf("match with an unmanaged path: %d\n%s", code, out)
+	}
+	if out, code := run(t, "match", "../sopsman.yml"); code != 1 || out != "sopsman.yml\n  not managed (config file)\n" {
+		t.Fatalf("match config file: %d\n%s", code, out)
+	}
+	if out, code := run(t, "match", "/elsewhere/secret.yaml"); code != 1 || !strings.Contains(out, "outside the config directory") {
+		t.Fatalf("match outside root: %d\n%s", code, out)
+	}
+	if out, code := run(t, "match"); code != 1 {
+		t.Fatalf("match without paths: %d\n%s", code, out)
+	}
+}

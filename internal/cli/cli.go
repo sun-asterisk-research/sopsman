@@ -131,6 +131,26 @@ encrypted file (for example after pulling a newer version) is refused unless
 			},
 		},
 		newStatusCmd(g, stdout),
+		&cobra.Command{
+			Use:   "match PATH...",
+			Short: "Show which rule manages each path, with its encrypted name and recipients",
+			Long: `Show which rule manages each path, the glob that matched, the encrypted
+file name and the recipients, and any later rule that also matches but is not
+used. Paths may be plaintext or encrypted names and need not exist; no file or
+key is read. Exits 1 when any path is not managed.`,
+			Args: cobra.MinimumNArgs(1),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				cfg, err := g.load()
+				if err != nil {
+					return err
+				}
+				cwd, err := os.Getwd()
+				if err != nil {
+					return err
+				}
+				return engine.New(cfg, stdout).Match(cwd, args)
+			},
+		},
 		newRecipientCmd(g, stdout),
 	)
 	return root

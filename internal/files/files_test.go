@@ -3,6 +3,7 @@ package files
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/getsops/sops/v3/cmd/sops/formats"
@@ -105,5 +106,25 @@ func TestDiscoverAndFilter(t *testing.T) {
 	}
 	if _, err := Filter(got, root, root, []string{"/elsewhere"}); err == nil {
 		t.Fatal("expected error for a path outside the root")
+	}
+}
+
+func TestMatchRules(t *testing.T) {
+	rules := []config.Rule{
+		{Files: []string{"x/*.json", "apps/**/secret.*"}},
+		{Files: []string{"apps/prod/*"}},
+		{Files: []string{"nothing/*"}},
+		{Files: []string{"apps/prod/secret.enc.yaml"}},
+	}
+	got := MatchRules(rules, "apps/prod/secret.yaml", "apps/prod/secret.enc.yaml")
+	want := []RuleMatch{{0, "apps/**/secret.*"}, {1, "apps/prod/*"}, {3, "apps/prod/secret.enc.yaml"}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("MatchRules = %+v, want %+v", got, want)
+	}
+	if got := MatchingRules(rules, "apps/prod/secret.yaml"); !slices.Equal(got, []int{0, 1}) {
+		t.Fatalf("MatchingRules = %v", got)
+	}
+	if got := MatchingRules(rules, "other"); got != nil {
+		t.Fatalf("MatchingRules for an unmatched path = %v", got)
 	}
 }
