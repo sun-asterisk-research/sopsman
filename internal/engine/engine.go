@@ -35,8 +35,8 @@ type Engine struct {
 	// Color colors the +/- bars of encrypt and decrypt output.
 	Color bool
 
-	mu       sync.Mutex
-	keyNames map[string]string
+	mu          sync.Mutex
+	keyNameByID map[string]string
 }
 
 // New returns an engine using the local key service.
@@ -84,30 +84,36 @@ func (e *Engine) rule(en files.Entry) (config.Rule, []string, []keys.MasterKey, 
 
 // describeKeys maps key ids back to recipient names for display.
 func (e *Engine) describeKeys(ids []string) string {
+	return strings.Join(e.keyNames(ids), ",")
+}
+
+// keyNames maps key ids to sorted, de-duplicated recipient names. An id with
+// no recipient in the config is kept as is.
+func (e *Engine) keyNames(ids []string) []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.keyNames == nil {
-		e.keyNames = map[string]string{}
+	if e.keyNameByID == nil {
+		e.keyNameByID = map[string]string{}
 		for name := range e.Config.Recipients {
 			ks, err := secret.BuildKeys(e.Config.KeySpecs([]string{name}))
 			if err != nil {
 				continue
 			}
 			for _, k := range ks {
-				e.keyNames[secret.KeyID(k)] = name
+				e.keyNameByID[secret.KeyID(k)] = name
 			}
 		}
 	}
-	var out []string
+	out := []string{}
 	for _, id := range ids {
-		if n, ok := e.keyNames[id]; ok {
+		if n, ok := e.keyNameByID[id]; ok {
 			out = append(out, n)
 		} else {
 			out = append(out, id)
 		}
 	}
 	slices.Sort(out)
-	return strings.Join(slices.Compact(out), ",")
+	return slices.Compact(out)
 }
 
 // parallel runs fn for every entry with bounded concurrency and returns the

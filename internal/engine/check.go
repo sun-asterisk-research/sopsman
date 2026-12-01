@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/sun-asterisk-research/sopsman/internal/files"
 	"github.com/sun-asterisk-research/sopsman/internal/secret"
@@ -19,6 +18,8 @@ type fileState struct {
 	entry      files.Entry
 	recipients []string
 	plain, enc bool
+	// encKeys are the key ids in the encrypted file's metadata.
+	encKeys []string
 	// encState: "missing", "ok", or a description of what is stale.
 	encState string
 	// decrypt: "yes", "no key", "-" (no encrypted file) or an error.
@@ -59,6 +60,7 @@ func (e *Engine) inspect(en files.Entry) fileState {
 	var stale []string
 	want := secret.KeyIDsOf(ks)
 	have := f.KeyIDs()
+	s.encKeys = have
 	if !slices.Equal(want, have) {
 		var parts []string
 		if add := diff(want, have); len(add) > 0 {
@@ -137,29 +139,6 @@ func (e *Engine) Check(entries []files.Entry) error {
 		return ErrFailed
 	}
 	return nil
-}
-
-// Status prints a table describing every entry.
-func (e *Engine) Status(entries []files.Entry) error {
-	states := parallel(e, entries, e.inspect)
-	w := tabwriter.NewWriter(e.Out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "FILE\tRULE\tRECIPIENTS\tPLAINTEXT\tENCRYPTED\tDECRYPT")
-	for _, s := range states {
-		plain := "absent"
-		if s.plain {
-			plain = "present"
-			if s.drift {
-				plain = "modified"
-			}
-		}
-		dec := s.decrypt
-		if s.err != nil {
-			dec = "error: " + firstLine(s.err.Error())
-		}
-		fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s\t%s\n", s.entry.Plain, s.entry.Rule+1,
-			strings.Join(s.recipients, ","), plain, s.encState, dec)
-	}
-	return w.Flush()
 }
 
 type gitState struct {

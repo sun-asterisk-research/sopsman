@@ -174,3 +174,22 @@ func TestSopsCLICompatibility(t *testing.T) {
 		}
 	}
 }
+
+// With --json, stdout must stay a single JSON document even when no managed
+// file is found.
+func TestStatusJSONKeepsStdoutParseable(t *testing.T) {
+	alice := testutil.NewIdentity(t)
+	testutil.UseIdentities(t, alice)
+	setupProject(t, map[string]string{
+		"sopsman.yml": "recipients:\n  alice: { age: " + alice.Recipient + " }\n" +
+			"rules:\n  - files: [\"**/secret.*\"]\n    recipients: [alice]\n",
+	})
+	var out, errOut bytes.Buffer
+	code := Execute([]string{"status", "--json"}, strings.NewReader(""), &out, &errOut)
+	if code != 0 || out.String() != "{\n  \"version\": 1,\n  \"files\": []\n}\n" || !strings.Contains(errOut.String(), "no managed files found") {
+		t.Fatalf("status --json: %d\nstdout:\n%s\nstderr:\n%s", code, out.String(), errOut.String())
+	}
+	if out, code := run(t, "status", "--recipient", "nobody"); code != 1 || !strings.Contains(out, `unknown recipient "nobody"`) {
+		t.Fatalf("status --recipient nobody: %d\n%s", code, out)
+	}
+}

@@ -2,10 +2,13 @@ package engine
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -367,7 +370,7 @@ func TestStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.write("secret.env", "A=2\n")
-	out, err := p.run(p.eng.Status)
+	out, err := p.run(func(es []files.Entry) error { return p.eng.Status(es, StatusOptions{}) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -509,5 +512,107 @@ func TestEncryptRefusesStalePlaintext(t *testing.T) {
 	p.write("secret.yaml", "v: 3\n")
 	if out, err := p.run(p.encrypt); err != nil || !strings.Contains(out, "1 file changed") {
 		t.Fatalf("fresh edit: %v\n%s", err, out)
+	}
+}
+
+// Status filters judge a recipient by the encrypted file's key stanzas, which
+// lag behind a config change until the next encrypt.
+func TestStatusFiltersAndJSON(t *testing.T) {
+	alice, bob := testutil.NewIdentity(t), testutil.NewIdentity(t)
+	testutil.UseIdentities(t, alice)
+	cfg := func(aRecipients string) string {
+		return "recipients:\n  alice: { age: " + alice.Recipient + " }\n  bob: { age: " + bob.Recipient + " }\n" +
+			"rules:\n" +
+			"  - files: [\"a/*\"]\n    recipients: [" + aRecipients + "]\n" +
+			"  - files: [\"d/*\"]\n    recipients: [bob]\n" +
+			"  - files: [\"**/secret*.*\"]\n    recipients: [alice]\n"
+	}
+	p := newProject(t, cfg("alice"), map[string]string{
+		"a/secret.yaml": secretYAML, "b/secret.yaml": secretYAML, "d/secret.yaml": secretYAML,
+	})
+	if _, err := p.run(p.encrypt); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(p.root, "d/secret.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	p.write("c/secret.yaml", secretYAML)
+	p.write("sopsman.yml", cfg("alice, bob"))
+	p.reload()
+
+	status := func(opts StatusOptions) (string, error) {
+		return p.run(func(es []files.Entry) error { return p.eng.Status(es, opts) })
+	}
+	paths := func(opts StatusOptions) []string {
+		t.Helper()
+		opts.JSON = true
+		out, err := status(opts)
+		if err != nil {
+			t.Fatalf("status %+v: %v\n%s", opts, err, out)
+		}
+		var doc struct {
+			Version int `json:"version"`
+			Files   []struct {
+				Path string `json:"path"`
+			} `json:"files"`
+		}
+		if err := json.Unmarshal([]byte(out), &doc); err != nil || doc.Version != 1 || doc.Files == nil {
+			t.Fatalf("status %+v: invalid JSON (%v):\n%s", opts, err, out)
+		}
+		got := []string{}
+		for _, f := range doc.Files {
+			got = append(got, f.Path)
+		}
+		return got
+	}
+	for _, tc := range []struct {
+		opts StatusOptions
+		want []string
+	}{
+		{StatusOptions{}, []string{"a/secret.yaml", "b/secret.yaml", "c/secret.yaml", "d/secret.yaml"}},
+		{StatusOptions{Recipient: "bob"}, []string{"d/secret.yaml"}},
+		{StatusOptions{Recipient: "alice"}, []string{"a/secret.yaml", "b/secret.yaml", "c/secret.yaml"}},
+		{StatusOptions{Decryptable: true}, []string{"a/secret.yaml", "b/secret.yaml"}},
+		{StatusOptions{Problems: true}, []string{"a/secret.yaml", "c/secret.yaml"}},
+		{StatusOptions{Problems: true, Decryptable: true}, []string{"a/secret.yaml"}},
+		{StatusOptions{Recipient: "bob", Decryptable: true}, []string{}},
+	} {
+		if got := paths(tc.opts); !slices.Equal(got, tc.want) {
+			t.Errorf("status %+v = %v, want %v", tc.opts, got, tc.want)
+		}
+	}
+
+	out, err := status(StatusOptions{JSON: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "hunter2") || strings.Contains(out, "abc") {
+		t.Fatalf("JSON must not contain secret values:\n%s", out)
+	}
+	var doc struct {
+		Files []map[string]any `json:"files"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatal(err)
+	}
+	a, c := doc.Files[0], doc.Files[2]
+	if a["encrypted_path"] != "a/secret.enc.yaml" || a["rule"] != 1.0 || a["plaintext"] != "present" ||
+		a["encrypted"] != "stale recipients +bob" || a["decrypt"] != "yes" ||
+		fmt.Sprint(a["recipients"]) != "[alice bob]" || fmt.Sprint(a["encrypted_recipients"]) != "[alice]" {
+		t.Errorf("a/secret.yaml: %v", a)
+	}
+	if _, ok := c["encrypted_recipients"]; ok || c["encrypted"] != "missing" || c["decrypt"] != "-" {
+		t.Errorf("c/secret.yaml: %v", c)
+	}
+	if _, ok := a["error"]; ok {
+		t.Errorf("error must be omitted when unset: %v", a)
+	}
+
+	out, err = status(StatusOptions{Problems: true})
+	if err != nil || !strings.HasPrefix(out, "FILE") || strings.Count(out, "\n") != 3 {
+		t.Fatalf("table with filter: %v\n%s", err, out)
+	}
+	if _, err := status(StatusOptions{Recipient: "mallory"}); err == nil || !strings.Contains(err.Error(), `"mallory"`) {
+		t.Fatalf("unknown recipient: %v", err)
 	}
 }

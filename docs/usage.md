@@ -86,7 +86,7 @@ matching secrets.
 | `sopsman encrypt [paths] [--force]` | Encrypts plaintexts whose content, recipients or options changed. |
 | `sopsman decrypt [paths] [--force] [--ask]` | Decrypts every file you have a key for, writing plaintext with mode 0600. |
 | `sopsman check [paths]` | Writes nothing; exits 1 on any problem (see below). |
-| `sopsman status [paths]` | Shows each file's rule, recipients, plaintext and encrypted state, and whether you can decrypt it. |
+| `sopsman status [paths] [--decryptable] [--recipient NAME] [--problems] [--json]` | Shows each file's rule, recipients, plaintext and encrypted state, and whether you can decrypt it (see [status](#status)). |
 | `sopsman recipient add NAME --age KEY [-g GROUP]...` | Adds a recipient to the config, and to the given groups. |
 | `sopsman recipient remove NAME` | Removes a recipient and every reference to it. |
 
@@ -180,6 +180,50 @@ skipped.
 CI usually has neither keys nor plaintexts. There, `check` still verifies
 recipients, options and `.gitignore` coverage, because sops metadata is
 readable without a key.
+
+### status
+
+Without flags, `status` lists every managed file in a table. Filter flags
+narrow the list; when several are given, a file must pass all of them.
+
+| Flag | Keeps files |
+|---|---|
+| `--decryptable` | you can decrypt with your keys. |
+| `--recipient NAME` | NAME can decrypt, judged by the key stanzas in the encrypted file. After a config change that has not been encrypted yet, this differs from the config; files with no encrypted file use the config. An unknown NAME is an error. |
+| `--problems` | with an error, a plaintext that was never encrypted, a stale encrypted file, or a plaintext that differs from its encrypted file. The git checks (tracked or not gitignored plaintexts) are in `check` only. |
+
+`--json` prints one JSON document for scripts, with the same filters applied.
+It never contains secret content.
+
+```json
+{
+  "version": 1,
+  "files": [
+    {
+      "path": "apps/production/web/secret.yaml",
+      "encrypted_path": "apps/production/web/secret.enc.yaml",
+      "rule": 1,
+      "recipients": ["alice", "bob"],
+      "encrypted_recipients": ["alice"],
+      "plaintext": "present",
+      "encrypted": "stale recipients +bob",
+      "decrypt": "yes"
+    }
+  ]
+}
+```
+
+- `rule` is 1-based. `recipients` come from the config;
+  `encrypted_recipients` come from the encrypted file's metadata, with a key
+  that belongs to no recipient shown as its key id. `encrypted_recipients` is
+  omitted when there is no encrypted file.
+- `plaintext` is `absent`, `present` or `modified` (differs from the
+  encrypted content). `encrypted` is `missing`, `ok` or `stale ...`.
+  `decrypt` is `yes`, `no key` or `-` (no encrypted file).
+- `error` is present only for a file that could not be inspected, and holds
+  the first line of the error.
+- `files` is `[]` when nothing matches. `version` changes only when a field
+  is removed or changes meaning.
 
 ### Changing recipients
 

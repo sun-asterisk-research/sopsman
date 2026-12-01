@@ -79,7 +79,7 @@ fails, unless --force is given. A plaintext that is merely outdated is
 replaced. --ask (or decrypt.ask in sopsman.yml) asks for every plaintext that
 differs, also outside git.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			e, entries, err := g.setup(stdout, args)
+			e, entries, err := g.setup(stdout, stdout, args)
 			if err != nil {
 				return err
 			}
@@ -107,7 +107,7 @@ have no key for are skipped with a warning. A plaintext older than a differing
 encrypted file (for example after pulling a newer version) is refused unless
 --force is given.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			e, entries, err := g.setup(stdout, args)
+			e, entries, err := g.setup(stdout, stdout, args)
 			if err != nil {
 				return err
 			}
@@ -123,24 +123,14 @@ encrypted file (for example after pulling a newer version) is refused unless
 			Use:   "check [paths...]",
 			Short: "Fail if any encrypted file is missing or stale, or a plaintext could leak into git",
 			RunE: func(cmd *cobra.Command, args []string) error {
-				e, entries, err := g.setup(stdout, args)
+				e, entries, err := g.setup(stdout, stdout, args)
 				if err != nil {
 					return err
 				}
 				return e.Check(entries)
 			},
 		},
-		&cobra.Command{
-			Use:   "status [paths...]",
-			Short: "List managed files with their rule, recipients and state",
-			RunE: func(cmd *cobra.Command, args []string) error {
-				e, entries, err := g.setup(stdout, args)
-				if err != nil {
-					return err
-				}
-				return e.Status(entries)
-			},
-		},
+		newStatusCmd(g, stdout),
 		newRecipientCmd(g, stdout),
 	)
 	return root
@@ -160,7 +150,9 @@ func (g *globals) load() (*config.Config, error) {
 	return config.Load(path)
 }
 
-func (g *globals) setup(out io.Writer, args []string) (*engine.Engine, []files.Entry, error) {
+// setup loads the config and discovers the entries narrowed to args. A note
+// that no managed file was found goes to notice.
+func (g *globals) setup(out, notice io.Writer, args []string) (*engine.Engine, []files.Entry, error) {
 	cfg, err := g.load()
 	if err != nil {
 		return nil, nil, err
@@ -178,7 +170,7 @@ func (g *globals) setup(out io.Writer, args []string) (*engine.Engine, []files.E
 		return nil, nil, err
 	}
 	if len(entries) == 0 {
-		fmt.Fprintln(out, "no managed files found")
+		fmt.Fprintln(notice, "no managed files found")
 	}
 	return e, entries, nil
 }
@@ -187,6 +179,35 @@ func (g *globals) setup(out io.Writer, args []string) (*engine.Engine, []files.E
 func useColor(out io.Writer) bool {
 	f, ok := out.(*os.File)
 	return ok && os.Getenv("NO_COLOR") == "" && term.IsTerminal(int(f.Fd()))
+}
+
+func newStatusCmd(g *globals, stdout io.Writer) *cobra.Command {
+	var opts engine.StatusOptions
+	cmd := &cobra.Command{
+		Use:   "status [paths...]",
+		Short: "List managed files with their rule, recipients and state",
+		Long: `List managed files with their rule, recipients, plaintext and encrypted
+state, and whether you can decrypt them. Filter flags combine: a file is listed
+only when it passes all of them. --problems does not run the git checks of
+check (tracked or not gitignored plaintexts).`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			notice := stdout
+			if opts.JSON {
+				notice = cmd.ErrOrStderr()
+			}
+			e, entries, err := g.setup(stdout, notice, args)
+			if err != nil {
+				return err
+			}
+			return e.Status(entries, opts)
+		},
+	}
+	f := cmd.Flags()
+	f.BoolVar(&opts.Decryptable, "decryptable", false, "list only files you can decrypt")
+	f.StringVar(&opts.Recipient, "recipient", "", "list only files the recipient NAME can decrypt, per the encrypted file's key stanzas")
+	f.BoolVar(&opts.Problems, "problems", false, "list only files with an error, a missing or stale encrypted file, or a differing plaintext (git checks are in check only)")
+	f.BoolVar(&opts.JSON, "json", false, `print {"version": 1, "files": [...]} instead of the table`)
+	return cmd
 }
 
 func newRecipientCmd(g *globals, stdout io.Writer) *cobra.Command {

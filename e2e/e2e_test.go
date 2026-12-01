@@ -6,6 +6,7 @@ package e2e
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -636,6 +637,25 @@ func TestE2E(t *testing.T) {
 		}
 		if !strings.Contains(out, "no key") || !strings.Contains(out, "alice,fluxcd") {
 			t.Fatalf("status content:\n%s", out)
+		}
+		var doc struct {
+			Version int `json:"version"`
+			Files   []struct {
+				Path    string `json:"path"`
+				Decrypt string `json:"decrypt"`
+			} `json:"files"`
+		}
+		out = e.must(0, repo, "fluxcd", "status", "--json", "--decryptable", "tg", "apps/staging")
+		if err := json.Unmarshal([]byte(out), &doc); err != nil || doc.Version != 1 {
+			t.Fatalf("status --json: %v\n%s", err, out)
+		}
+		for _, f := range doc.Files {
+			if f.Decrypt != "yes" {
+				t.Fatalf("status --decryptable listed %s (%s)", f.Path, f.Decrypt)
+			}
+		}
+		if len(doc.Files) == 0 || len(doc.Files) >= len(lines)-1 {
+			t.Fatalf("status --decryptable should drop files fluxcd has no key for:\n%s", out)
 		}
 		if r := e.sopsman(repo, "alice", "encrypt", "does/not/exist"); r.code != 1 {
 			t.Fatalf("unmatched path: exit %d\n%s", r.code, r.out)
