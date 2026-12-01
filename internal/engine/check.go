@@ -20,9 +20,10 @@ type fileState struct {
 	plain, enc bool
 	// encKeys are the key ids in the encrypted file's metadata.
 	encKeys []string
-	// encState: "missing", "ok", or a description of what is stale.
+	// encState: "missing", "ok", "unknown" (unreadable metadata), or a
+	// description of what is stale.
 	encState string
-	// decrypt: "yes", "no key", "-" (no encrypted file) or an error.
+	// decrypt: "yes", "no key", "-" (no encrypted file) or "error".
 	decrypt string
 	// drift is set when the plaintext differs from the decrypted content.
 	drift bool
@@ -58,7 +59,7 @@ func (e *Engine) inspect(en files.Entry) fileState {
 	s.enc = true
 	f, err := secret.Load(en.Format(), enc)
 	if err != nil {
-		s.err = err
+		s.encState, s.decrypt, s.err = "unknown", "error", err
 		return s
 	}
 	var stale []string
@@ -88,7 +89,7 @@ func (e *Engine) inspect(en files.Entry) fileState {
 	case errors.As(err, &nk):
 		s.decrypt = "no key"
 	case err != nil:
-		s.err = err
+		s.decrypt, s.err = "error", err
 		return s
 	default:
 		s.decrypt = "yes"

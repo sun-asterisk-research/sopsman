@@ -234,6 +234,12 @@ func TestMatch(t *testing.T) {
 	if out, code := run(t, "match", "../sopsman.yml"); code != 1 || out != "sopsman.yml\n  not managed (config file)\n" {
 		t.Fatalf("match config file: %d\n%s", code, out)
 	}
+	if out, code := run(t, "match", "../sopsman.enc.yml"); code != 1 || !strings.Contains(out, "not managed (config file)") {
+		t.Fatalf("match encrypted config name: %d\n%s", code, out)
+	}
+	if out, code := run(t, "match", "../.git/production/x/secret.yaml"); code != 1 || !strings.Contains(out, "not managed (inside .git)") {
+		t.Fatalf("match inside .git: %d\n%s", code, out)
+	}
 	if out, code := run(t, "match", "/elsewhere/secret.yaml"); code != 1 || !strings.Contains(out, "outside the config directory") {
 		t.Fatalf("match outside root: %d\n%s", code, out)
 	}

@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/sun-asterisk-research/sopsman/internal/files"
@@ -25,14 +26,19 @@ func (e *Engine) Match(cwd string, paths []string) error {
 			fmt.Fprintf(e.Out, "%s\n  error: %v\n", arg, err)
 			continue
 		}
-		if rel == filepath.ToSlash(cfgRel) {
+		plain := rel
+		if p, ok := files.PlainPath(rel); ok {
+			plain = p
+		}
+		if rel == filepath.ToSlash(cfgRel) || plain == filepath.ToSlash(cfgRel) {
 			failed = true
 			fmt.Fprintf(e.Out, "%s\n  not managed (config file)\n", rel)
 			continue
 		}
-		plain := rel
-		if p, ok := files.PlainPath(rel); ok {
-			plain = p
+		if slices.Contains(strings.Split(rel, "/"), ".git") {
+			failed = true
+			fmt.Fprintf(e.Out, "%s\n  not managed (inside .git)\n", rel)
+			continue
 		}
 		enc := files.EncPath(plain)
 		fmt.Fprintln(e.Out, plain)

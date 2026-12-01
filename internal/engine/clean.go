@@ -8,15 +8,13 @@ import (
 	"github.com/sun-asterisk-research/sopsman/internal/files"
 )
 
-// Clean deletes every plaintext whose content is safely held by its encrypted
-// file: the encrypted file decrypts with the available keys, and the
-// plaintext is byte-identical to the decrypted content, or equal after
-// normalization and recorded in the baseline as written or encrypted by
-// sopsman. Normalization ignores formatting and, for some formats, comments,
-// so without the baseline record such a plaintext may hold something only it
-// has. Every other plaintext is kept with the reason. Files are deleted only
-// after every entry was inspected. It returns ErrFailed when any plaintext is
-// kept.
+// Clean deletes every plaintext whose content is exactly held by its
+// encrypted file: the encrypted file decrypts with the available keys and the
+// plaintext is byte-identical to the decrypted content. A plaintext that
+// differs only in formatting is kept, because sops does not store formatting,
+// comment placement or YAML anchors, so they would be lost. Every kept
+// plaintext is reported with the reason. Files are deleted only after every
+// entry was inspected. It returns ErrFailed when any plaintext is kept.
 func (e *Engine) Clean(entries []files.Entry) error {
 	states := parallel(e, entries, e.inspect)
 	base := e.loadBaseline()
@@ -28,7 +26,7 @@ func (e *Engine) Clean(entries []files.Entry) error {
 			// No plaintext, or an error before the plaintext was read.
 			continue
 		}
-		reason := e.cleanBlocker(s, base)
+		reason := cleanBlocker(s)
 		if reason == "" {
 			reason = removeIfUnchanged(path, s.plainData)
 		}
@@ -49,8 +47,8 @@ func (e *Engine) Clean(entries []files.Entry) error {
 }
 
 // cleanBlocker returns why the plaintext of s must be kept, or "" when its
-// content is safely held by the encrypted file.
-func (e *Engine) cleanBlocker(s fileState, base *baseline) string {
+// content is exactly held by the encrypted file.
+func cleanBlocker(s fileState) string {
 	switch {
 	case s.err != nil:
 		return firstLine(s.err.Error())
@@ -60,13 +58,10 @@ func (e *Engine) cleanBlocker(s fileState, base *baseline) string {
 		return "no key; cannot verify"
 	case s.drift:
 		return "modified; run encrypt or decrypt"
-	case bytes.Equal(s.plainData, s.decrypted):
-		return ""
-	case base.matches(e.abs(s.entry.Plain), s.plainData):
-		// Only formatting differs, and sopsman wrote or encrypted these bytes.
-		return ""
+	case !bytes.Equal(s.plainData, s.decrypted):
+		return "formatting differs; run decrypt"
 	}
-	return "formatting differs; run decrypt"
+	return ""
 }
 
 func exists(path string) bool {

@@ -208,7 +208,7 @@ narrow the list; when several are given, a file must pass all of them.
 | Flag | Keeps files |
 |---|---|
 | `--decryptable` | you can decrypt with your keys. |
-| `--recipient NAME` | NAME can decrypt, judged by the key stanzas in the encrypted file. After a config change that has not been encrypted yet, this differs from the config; files with no encrypted file use the config. An unknown NAME is an error. |
+| `--recipient NAME` | NAME can decrypt, judged by the key stanzas in the encrypted file. After a config change that has not been encrypted yet, this differs from the config; files with no encrypted file use the config, and files whose encrypted file cannot be read are left out. An unknown NAME is an error. |
 | `--problems` | with an error, a plaintext that was never encrypted, a stale encrypted file, or a plaintext that differs from its encrypted file. The git checks (tracked or not gitignored plaintexts) are in `check` only. |
 
 `--json` prints one JSON document for scripts, with the same filters applied.
@@ -235,24 +235,25 @@ It never contains secret content.
 - `rule` is 1-based. `recipients` come from the config;
   `encrypted_recipients` come from the encrypted file's metadata, with a key
   that belongs to no recipient shown as its key id. `encrypted_recipients` is
-  omitted when there is no encrypted file.
+  omitted when there is no encrypted file or its metadata is unreadable.
 - `plaintext` is `absent`, `present` or `modified` (differs from the
-  encrypted content). `encrypted` is `missing`, `ok` or `stale ...`.
-  `decrypt` is `yes`, `no key` or `-` (no encrypted file).
+  encrypted content). `encrypted` is `missing`, `ok`, `stale ...` or
+  `unknown` (the encrypted file exists but cannot be read). `decrypt` is
+  `yes`, `no key`, `-` (no encrypted file) or `error`.
 - `error` is present only for a file that could not be inspected, and holds
   the first line of the error.
-- `files` is `[]` when nothing matches. `version` changes only when a field
+- `files` is `[]` when the filters leave nothing. Path arguments that match
+  no managed file are an error, as for every command. `version` changes only when a field
   is removed or changes meaning.
 
 ### clean
 
 `clean` deletes plaintexts from disk when nothing would be lost, so fewer
 secrets stay at rest. `decrypt` brings them back. A plaintext is deleted only
-when its encrypted file decrypts with your keys and the plaintext is either
-identical to the decrypted content, or differs only in formatting and is the
-exact content sopsman last wrote or encrypted (recorded in git, see
-[decrypt](#decrypt)). Formatting and, in some formats, comments are not part
-of the encrypted content, so outside git such a plaintext is kept.
+when its encrypted file decrypts with your keys and the plaintext is
+byte-identical to the decrypted content. sops does not store formatting,
+comment placement or YAML anchors, so a plaintext that differs only in those
+is kept: run `decrypt` first if you do not need them.
 
 ```text
 $ sopsman clean
@@ -265,11 +266,12 @@ $ sopsman clean
 |---|---|
 | `not encrypted; run encrypt` | No encrypted file exists. |
 | `modified; run encrypt or decrypt` | The plaintext's content differs from the encrypted file. |
-| `formatting differs; run decrypt` | Only formatting or comments differ, and sopsman has no record of writing these bytes. |
+| `formatting differs; run decrypt` | Only formatting, comments or anchors differ; they are not in the encrypted file. |
 | `no key; cannot verify` | You cannot decrypt the encrypted file to compare. |
 
 `clean` exits 1 when any plaintext is kept, and 0 when every plaintext was
-removed or none was present.
+removed or none was present. Like every command, it fails when path
+arguments match no managed file.
 
 ### match
 

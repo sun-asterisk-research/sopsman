@@ -101,12 +101,12 @@ func (e *Engine) statusJSON(states []fileState) error {
 			Encrypted:     s.encState,
 			Decrypt:       s.decrypt,
 		}
-		if s.enc {
+		if s.enc && s.encState != "unknown" {
 			names := e.keyNames(s.encKeys, nil)
 			f.EncryptedRecipients = &names
 		}
 		if s.err != nil {
-			// Only the first line: parser errors can quote plaintext lines.
+			// Only the first line, as in the table.
 			f.Error = firstLine(s.err.Error())
 		}
 		doc.Files = append(doc.Files, f)

@@ -612,6 +612,26 @@ func TestStatusFiltersAndJSON(t *testing.T) {
 		t.Errorf("error must be omitted when unset: %v", a)
 	}
 
+	p.write("e/secret.enc.yaml", "not: [valid sops\n")
+	out, err = status(StatusOptions{JSON: true, Problems: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var broken struct {
+		Files []map[string]any `json:"files"`
+	}
+	if err := json.Unmarshal([]byte(out), &broken); err != nil || len(broken.Files) != 3 {
+		t.Fatalf("problems with an unreadable encrypted file: %v\n%s", err, out)
+	}
+	if e := broken.Files[2]; e["path"] != "e/secret.yaml" || e["encrypted"] != "unknown" || e["decrypt"] != "error" || e["error"] == nil {
+		t.Errorf("unreadable encrypted file: %v", e)
+	} else if _, ok := e["encrypted_recipients"]; ok {
+		t.Errorf("encrypted_recipients must be omitted when the metadata is unreadable: %v", e)
+	}
+	if err := os.Remove(filepath.Join(p.root, "e/secret.enc.yaml")); err != nil {
+		t.Fatal(err)
+	}
+
 	out, err = status(StatusOptions{Problems: true})
 	if err != nil || !strings.HasPrefix(out, "FILE") || strings.Count(out, "\n") != 3 {
 		t.Fatalf("table with filter: %v\n%s", err, out)
@@ -757,18 +777,19 @@ func TestClean(t *testing.T) {
 	for _, want := range []string{
 		"  kept       bob/secret.yaml (no key; cannot verify)\n",
 		"  kept       comment/secret.ini (",
-		// Only formatting differs, and encrypt recorded these exact bytes.
-		"  removed    formatted/secret.yaml\n",
+		// Formatting is not stored in the encrypted file, even though
+		// encrypt recorded these bytes in the baseline.
+		"  kept       formatted/secret.yaml (formatting differs; run decrypt)\n",
 		"  kept       modified/secret.yaml (modified; run encrypt or decrypt)\n",
 		"  kept       new/secret.yaml (not encrypted; run encrypt)\n",
-		"1 removed, 4 kept\n",
+		"0 removed, 5 kept\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("clean output missing %q:\n%s", want, out)
 		}
 	}
 	for name, want := range map[string]bool{
-		"formatted/secret.yaml": false, "bob/secret.yaml": true, "comment/secret.ini": true,
+		"formatted/secret.yaml": true, "bob/secret.yaml": true, "comment/secret.ini": true,
 		"modified/secret.yaml": true, "new/secret.yaml": true,
 	} {
 		if p.exists(name) != want {
@@ -780,7 +801,7 @@ func TestClean(t *testing.T) {
 	}
 
 	out, err = p.run(func(es []files.Entry) error { return p.eng.Decrypt(es, DecryptOptions{Force: true}) })
-	if err != nil || !strings.Contains(out, " synced/secret.yaml    | 2 ++ (new)") || !strings.Contains(out, " formatted/secret.yaml | 2 ++ (new)") {
+	if err != nil || !strings.Contains(out, " synced/secret.yaml    | 2 ++ (new)") {
 		t.Fatalf("decrypt after clean: %v\n%s", err, out)
 	}
 	if p.read("synced/secret.yaml") != secretYAML {
@@ -788,9 +809,8 @@ func TestClean(t *testing.T) {
 	}
 }
 
-// Without a baseline (outside git), a plaintext that differs only in
-// formatting may hold formatting or comments only it has, so it is kept.
-func TestCleanKeepsFormattingWithoutBaseline(t *testing.T) {
+// Outside git, clean behaves the same: only byte-identical plaintexts go.
+func TestCleanOutsideGit(t *testing.T) {
 	alice := testutil.NewIdentity(t)
 	testutil.UseIdentities(t, alice)
 	p := newProject(t, configFor(alice), map[string]string{
