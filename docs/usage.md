@@ -91,8 +91,8 @@ matching secrets.
 | `sopsman recipient remove NAME` | Removes a recipient and every reference to it. |
 
 Global flags: `-c/--config`, `-j/--jobs` (concurrency, default 8),
-`-v/--verbose` (also list unchanged files and files without a key, with full
-key errors), `--debug` (sops debug logs). Paths that match no
+`-v/--verbose` (also list up-to-date files and files skipped for lack of a
+key, with full key errors), `--debug` (sops debug logs). Paths that match no
 managed file are an error. The config file itself is never managed, even when
 a glob matches it.
 
@@ -108,8 +108,8 @@ credentials even for `check`, and a new key version re-keys every file.
 
 Both commands print their result like `git diff --stat`: one row per file they
 wrote, with the number of plaintext lines inserted and deleted, then files that
-need attention, then a summary. Unchanged files and files you have no key for
-are only counted in the summary; `-v` lists them too. On a terminal the bar is
+need attention, then a summary. Up-to-date files and files you have no key
+for are only counted in the summary; `-v` lists them too. On a terminal the bar is
 colored, unless `NO_COLOR` is set.
 
 ```text
@@ -119,7 +119,7 @@ $ sopsman encrypt
  apps/production/app/secret.env   | 0 (rekeyed +carol)
  tg/clusters/terraform.tfvars     | 0 (rotated -dave)
   warning    apps/staging/x/secret.yaml (plaintext present but no key; not encrypted)
-4 files changed, 7 insertions(+), 1 deletion(-); 12 unchanged
+4 files changed, 7 insertions(+), 1 deletion(-); 12 up to date
 ```
 
 For encrypt the counts compare the normalized content of the encrypted file
@@ -138,7 +138,8 @@ Only counts are printed, never secret content.
 | `warning` | You have no key for the existing encrypted file, so your local plaintext was not encrypted. |
 | `skipped` | The encrypted file was encrypted after your plaintext was last modified, and their contents differ. Typically you pulled a teammate's newer version. Run `sopsman decrypt` first, or `sopsman encrypt --force` to encrypt your plaintext anyway. The command exits 1. |
 
-A file whose plaintext differs only in formatting is unchanged. Files you have
+A file whose plaintext differs only in formatting is up to date. When nothing
+was written, the summary reads `Up to date (N files)`. Files you have
 no key for are skipped; the exit code is still 0. When the config's recipients
 or options changed but the plaintext is absent, encrypt re-keys or rotates the
 file from its decrypted content without writing a plaintext.

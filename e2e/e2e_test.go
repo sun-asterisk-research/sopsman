@@ -222,15 +222,25 @@ func statRows(out, sub string) int {
 	return n
 }
 
-// summaryCount returns the count before label in the summary line, such as
-// 3 for "3 unchanged", or 0 when the label is absent.
-func summaryCount(out, label string) int {
-	m := regexp.MustCompile(`(\d+) ` + regexp.QuoteMeta(label)).FindStringSubmatch(out)
-	if m == nil {
-		return 0
+// upToDate returns the up-to-date count of a summary line, in either the
+// "Up to date (N files)" or the "...; N up to date" form.
+func upToDate(out string) int {
+	return summaryCount(out, `Up to date \((\d+) files?\)|(\d+) up to date`)
+}
+
+// skippedNoKey returns the count of files skipped for lack of a key.
+func skippedNoKey(out string) int {
+	return summaryCount(out, `(\d+) skipped \(no key\)`)
+}
+
+// summaryCount returns the number captured by pattern in out, or 0.
+func summaryCount(out, pattern string) int {
+	for _, g := range regexp.MustCompile(pattern).FindStringSubmatch(out)[1:] {
+		if n, err := strconv.Atoi(g); err == nil {
+			return n
+		}
 	}
-	n, _ := strconv.Atoi(m[1])
-	return n
+	return 0
 }
 
 // removedLines returns the lines of before that are missing from after,
@@ -323,7 +333,7 @@ func TestE2E(t *testing.T) {
 
 	step("second encrypt changes nothing", func(t *testing.T) {
 		out := e.must(0, repo, "alice", "encrypt")
-		if want := fmt.Sprintf("no changes; %d unchanged\n", len(secrets)); out != want {
+		if want := fmt.Sprintf("Up to date (%d files)\n", len(secrets)); out != want {
 			t.Fatalf("got %q, want %q", out, want)
 		}
 		if status := e.git(repo, "status", "--porcelain"); status != "" {
@@ -354,7 +364,7 @@ func TestE2E(t *testing.T) {
 			}
 		}
 		out := e.must(0, repo, "alice", "encrypt")
-		if summaryCount(out, "unchanged") != len(secrets) || statRows(out, "") != 0 || e.git(repo, "status", "--porcelain") != "" {
+		if upToDate(out) != len(secrets) || statRows(out, "") != 0 || e.git(repo, "status", "--porcelain") != "" {
 			t.Fatalf("reformatting caused a rewrite:\n%s", out)
 		}
 		for plain := range reformatted {
@@ -387,7 +397,7 @@ func TestE2E(t *testing.T) {
 		clone := filepath.Join(t.TempDir(), "flux")
 		e.git(repo, "clone", "-q", repo, clone)
 		out := e.must(0, clone, "fluxcd", "decrypt")
-		if got := statRows(out, "(new)"); got != len(secrets)-len(operatorsOnly) || summaryCount(out, "without key") != len(operatorsOnly) {
+		if got := statRows(out, "(new)"); got != len(secrets)-len(operatorsOnly) || skippedNoKey(out) != len(operatorsOnly) {
 			t.Fatalf("decrypted %d, want %d\n%s", got, len(secrets)-len(operatorsOnly), out)
 		}
 		for _, plain := range operatorsOnly {
@@ -403,7 +413,7 @@ func TestE2E(t *testing.T) {
 			t.Fatal(err)
 		}
 		out = e.must(0, clone, "fluxcd", "encrypt")
-		if !strings.Contains(out, "warning    "+operatorsOnly[0]+" (plaintext present but no key; not encrypted)") || summaryCount(out, "unchanged") != len(secrets)-1 {
+		if !strings.Contains(out, "warning    "+operatorsOnly[0]+" (plaintext present but no key; not encrypted)") || upToDate(out) != len(secrets)-1 {
 			t.Fatalf("encrypt as fluxcd:\n%s", out)
 		}
 		if e.git(clone, "status", "--porcelain") != "" {
@@ -438,7 +448,7 @@ func TestE2E(t *testing.T) {
 			}
 		}
 		out := e.must(0, repo, "alice", "encrypt")
-		if statRows(out, "") != len(edits) || !strings.Contains(out, "| 2 +-") || summaryCount(out, "unchanged") != len(secrets)-len(edits) {
+		if statRows(out, "") != len(edits) || !strings.Contains(out, "| 2 +-") || upToDate(out) != len(secrets)-len(edits) {
 			t.Fatalf("encrypt after edits:\n%s", out)
 		}
 		for plain, enc := range secrets {
@@ -526,7 +536,7 @@ func TestE2E(t *testing.T) {
 		e.git(repo, "commit", "-qam", "remove bob")
 		clone := filepath.Join(t.TempDir(), "bob-revoked")
 		e.git(repo, "clone", "-q", repo, clone)
-		if out := e.must(0, clone, "bob", "decrypt"); summaryCount(out, "without key") != len(secrets) {
+		if out := e.must(0, clone, "bob", "decrypt"); skippedNoKey(out) != len(secrets) {
 			t.Fatalf("bob can still decrypt:\n%s", out)
 		}
 	})
@@ -597,7 +607,7 @@ func TestE2E(t *testing.T) {
 		if !strings.Contains(read(t, local), "ops@example.com") {
 			t.Fatal("decrypt --force did not take the teammate's version")
 		}
-		if out := e.must(0, repo, "alice", "encrypt", plain); out != "no changes; 1 unchanged\n" {
+		if out := e.must(0, repo, "alice", "encrypt", plain); out != "Up to date (1 file)\n" {
 			t.Fatalf("encrypt after syncing:\n%s", out)
 		}
 	})

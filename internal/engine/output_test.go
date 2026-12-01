@@ -53,7 +53,7 @@ func TestChangeReportPrint(t *testing.T) {
 		" b.env              | 80 " + strings.Repeat("+", barWidth) + " (new)\n" +
 		" c.yaml             |  0 (rekeyed +bob)\n" +
 		"  warning    d.yaml (plaintext present but no key; not encrypted)\n" +
-		"3 files changed, 81 insertions(+), 1 deletion(-); 1 unchanged, 1 without key\n"
+		"3 files changed, 81 insertions(+), 1 deletion(-); 1 up to date, 1 skipped (no key)\n"
 	if out.String() != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", out.String(), want)
 	}
@@ -68,9 +68,9 @@ func TestChangeReportVerboseAndColor(t *testing.T) {
 	r.print()
 
 	want := " a.yaml | 2 " + ansiGreen + "+" + ansiReset + ansiRed + "-" + ansiReset + "\n" +
-		"  unchanged  e.yaml\n" +
+		"  up-to-date e.yaml\n" +
 		"  skipped    f.yaml (no key: details)\n" +
-		"1 file changed, 1 insertion(+), 1 deletion(-); 1 unchanged, 1 without key\n"
+		"1 file changed, 1 insertion(+), 1 deletion(-); 1 up to date, 1 skipped (no key)\n"
 	if out.String() != want {
 		t.Fatalf("got:\n%q\nwant:\n%q", out.String(), want)
 	}
@@ -78,15 +78,17 @@ func TestChangeReportVerboseAndColor(t *testing.T) {
 
 func TestSummaryLine(t *testing.T) {
 	for _, c := range []struct {
-		files, ins, del, unchanged, noKey int
-		want                              string
+		files, ins, del, upToDate, noKey int
+		want                             string
 	}{
-		{0, 0, 0, 0, 0, "no changes"},
-		{0, 0, 0, 3, 2, "no changes; 3 unchanged, 2 without key"},
+		{0, 0, 0, 0, 0, "Nothing to do"},
+		{0, 0, 0, 0, 2, "Nothing to do; 2 skipped (no key)"},
+		{0, 0, 0, 1, 0, "Up to date (1 file)"},
+		{0, 0, 0, 3, 2, "Up to date (3 files); 2 skipped (no key)"},
 		{1, 0, 0, 0, 0, "1 file changed, 0 insertions(+), 0 deletions(-)"},
 		{2, 0, 4, 0, 0, "2 files changed, 4 deletions(-)"},
 	} {
-		if got := summaryLine(c.files, c.ins, c.del, c.unchanged, c.noKey); got != c.want {
+		if got := summaryLine(c.files, c.ins, c.del, c.upToDate, c.noKey); got != c.want {
 			t.Errorf("summaryLine(%v) = %q, want %q", c, got, c.want)
 		}
 	}

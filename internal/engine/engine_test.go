@@ -107,7 +107,7 @@ func TestEncryptThenUnchangedThenDecrypt(t *testing.T) {
 	enc := p.read("app/secret.enc.yaml")
 
 	out, err = p.run(p.encrypt)
-	if err != nil || out != "no changes; 1 unchanged\n" || p.read("app/secret.enc.yaml") != enc {
+	if err != nil || out != "Up to date (1 file)\n" || p.read("app/secret.enc.yaml") != enc {
 		t.Fatalf("second encrypt: %v\n%s", err, out)
 	}
 
@@ -143,7 +143,7 @@ func TestNoKey(t *testing.T) {
 		t.Fatal("encrypted file modified without a key")
 	}
 	out, err = p.run(func(es []files.Entry) error { return p.eng.Decrypt(es, DecryptOptions{}) })
-	if err != nil || strings.Contains(out, "skipped") || !strings.Contains(out, "no changes; 1 without key\n") {
+	if err != nil || strings.Contains(out, "skipped    ") || !strings.Contains(out, "Nothing to do; 1 skipped (no key)\n") {
 		t.Fatalf("decrypt without key: %v\n%s", err, out)
 	}
 	p.eng.Verbose = true
@@ -421,7 +421,7 @@ func TestRotateWithoutPlaintext(t *testing.T) {
 		t.Fatal("rotation must not write a plaintext")
 	}
 	out, err = p.run(p.encrypt)
-	if err != nil || out != "no changes\n" {
+	if err != nil || out != "Nothing to do\n" {
 		t.Fatalf("nothing to do without plaintext: %v\n%s", err, out)
 	}
 }

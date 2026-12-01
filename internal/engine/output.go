@@ -27,14 +27,14 @@ type noticeRow struct{ status, path, detail string }
 
 // changeReport collects the outcome of encrypt or decrypt and prints it like
 // `git diff --stat`: written files with their plaintext line changes, then
-// files that need attention, then a summary. Unchanged files and files
+// files that need attention, then a summary. Up-to-date files and files
 // without a key are only counted unless the engine is verbose.
 type changeReport struct {
-	e         *Engine
-	stats     []statRow
-	notices   []noticeRow
-	unchanged int
-	noKey     int
+	e        *Engine
+	stats    []statRow
+	notices  []noticeRow
+	upToDate int
+	noKey    int
 }
 
 // changed records a written file. before is nil when there was no previous
@@ -50,9 +50,9 @@ func (r *changeReport) notice(status, path, detail string) {
 }
 
 func (r *changeReport) same(path string) {
-	r.unchanged++
+	r.upToDate++
 	if r.e.Verbose {
-		r.notice("unchanged", path, "")
+		r.notice("up-to-date", path, "")
 	}
 }
 
@@ -86,7 +86,7 @@ func (r *changeReport) print() {
 	for _, n := range r.notices {
 		r.e.line(n.status, n.path, n.detail)
 	}
-	fmt.Fprintln(r.e.Out, summaryLine(len(r.stats), ins, del, r.unchanged, r.noKey))
+	fmt.Fprintln(r.e.Out, summaryLine(len(r.stats), ins, del, r.upToDate, r.noKey))
 }
 
 func (r *changeReport) bar(ins, del, maxTotal int) string {
@@ -114,32 +114,42 @@ func scale(n, maxTotal int) int {
 	return 1 + n*(barWidth-1)/maxTotal
 }
 
-func summaryLine(files, ins, del, unchanged, noKey int) string {
-	var parts []string
+// summaryLine ends encrypt and decrypt output. When nothing was written it
+// leads with the outcome instead of a zero count.
+func summaryLine(files, ins, del, upToDate, noKey int) string {
+	skipped := ""
+	if noKey > 0 {
+		skipped = fmt.Sprintf("%d skipped (no key)", noKey)
+	}
 	if files == 0 {
-		parts = append(parts, "no changes")
-	} else {
-		s := fmt.Sprintf("%d %s changed", files, plural(files, "file", "files"))
-		// Like git: omit one side only when the other is nonzero.
-		if ins > 0 || del == 0 {
-			s += fmt.Sprintf(", %d %s(+)", ins, plural(ins, "insertion", "insertions"))
+		s := "Nothing to do"
+		if upToDate > 0 {
+			s = fmt.Sprintf("Up to date (%d %s)", upToDate, plural(upToDate, "file", "files"))
 		}
-		if del > 0 || ins == 0 {
-			s += fmt.Sprintf(", %d %s(-)", del, plural(del, "deletion", "deletions"))
+		if skipped != "" {
+			s += "; " + skipped
 		}
-		parts = append(parts, s)
+		return s
+	}
+	s := fmt.Sprintf("%d %s changed", files, plural(files, "file", "files"))
+	// Like git: omit one side only when the other is nonzero.
+	if ins > 0 || del == 0 {
+		s += fmt.Sprintf(", %d %s(+)", ins, plural(ins, "insertion", "insertions"))
+	}
+	if del > 0 || ins == 0 {
+		s += fmt.Sprintf(", %d %s(-)", del, plural(del, "deletion", "deletions"))
 	}
 	var rest []string
-	if unchanged > 0 {
-		rest = append(rest, fmt.Sprintf("%d unchanged", unchanged))
+	if upToDate > 0 {
+		rest = append(rest, fmt.Sprintf("%d up to date", upToDate))
 	}
-	if noKey > 0 {
-		rest = append(rest, fmt.Sprintf("%d without key", noKey))
+	if skipped != "" {
+		rest = append(rest, skipped)
 	}
 	if len(rest) > 0 {
-		parts = append(parts, strings.Join(rest, ", "))
+		s += "; " + strings.Join(rest, ", ")
 	}
-	return strings.Join(parts, "; ")
+	return s
 }
 
 func plural(n int, one, many string) string {

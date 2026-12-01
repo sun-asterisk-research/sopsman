@@ -149,7 +149,7 @@ func TestSopsCLICompatibility(t *testing.T) {
 	}
 
 	out, code := run(t, "encrypt")
-	if code != 0 || out != fmt.Sprintf("no changes; %d unchanged\n", len(plain)) {
+	if code != 0 || out != fmt.Sprintf("Up to date (%d files)\n", len(plain)) {
 		t.Fatalf("files written by the sops CLI should be unchanged: %d\n%s", code, out)
 	}
 

@@ -64,7 +64,7 @@ func newRoot(stdin io.Reader, stdout io.Writer) *cobra.Command {
 	}
 	root.PersistentFlags().StringVarP(&g.configPath, "config", "c", "", "path to sopsman.yml (default: search upward from the current directory)")
 	root.PersistentFlags().IntVarP(&g.jobs, "jobs", "j", 8, "number of files processed concurrently")
-	root.PersistentFlags().BoolVarP(&g.verbose, "verbose", "v", false, "list unchanged files and files without a key, with full key errors")
+	root.PersistentFlags().BoolVarP(&g.verbose, "verbose", "v", false, "also list up-to-date files and files skipped for lack of a key, with full key errors")
 	root.PersistentFlags().BoolVar(&g.debug, "debug", false, "show sops debug logs")
 
 	var force, ask bool
