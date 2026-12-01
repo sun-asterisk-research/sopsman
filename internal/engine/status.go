@@ -102,7 +102,7 @@ func (e *Engine) statusJSON(states []fileState) error {
 			Decrypt:       s.decrypt,
 		}
 		if s.enc {
-			names := e.keyNames(s.encKeys)
+			names := e.keyNames(s.encKeys, nil)
 			f.EncryptedRecipients = &names
 		}
 		if s.err != nil {

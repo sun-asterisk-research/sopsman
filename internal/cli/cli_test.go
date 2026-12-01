@@ -261,3 +261,49 @@ func TestCheckRuleWarningsOnlyWithoutPaths(t *testing.T) {
 		t.Fatalf("check a: %d\n%s", code, out)
 	}
 }
+
+// Replacing a recipient's key keeps its access: the next encrypt, run by
+// someone who can still decrypt, rotates the files to the new key.
+func TestRecipientSetRotatesToNewKey(t *testing.T) {
+	alice, newAlice, bob := testutil.NewIdentity(t), testutil.NewIdentity(t), testutil.NewIdentity(t)
+	testutil.UseIdentities(t, bob)
+	root := setupProject(t, map[string]string{
+		"sopsman.yml": "recipients:\n  alice: { age: " + alice.Recipient + " }\n  bob: { age: " + bob.Recipient + " }\n" +
+			"groups:\n  team: [alice, bob]\n" +
+			"rules:\n  - files: [\"**/secret.*\"]\n    recipients: [team]\n",
+		"a/secret.yaml": "k: v\n",
+	})
+	if out, code := run(t, "encrypt"); code != 0 {
+		t.Fatalf("encrypt: %d\n%s", code, out)
+	}
+	if out, code := run(t, "recipient", "set", "alice", "--age", newAlice.Recipient); code != 0 || !strings.Contains(out, "replaced the keys of recipient alice") {
+		t.Fatalf("recipient set: %d\n%s", code, out)
+	}
+	oldID := alice.Recipient[:7] + "…" + alice.Recipient[len(alice.Recipient)-3:]
+	if out, code := run(t, "check"); code != 1 || !strings.Contains(out, "stale recipients +alice -"+oldID+")") {
+		t.Fatalf("check after set: %d\n%s", code, out)
+	}
+	if out, code := run(t, "encrypt"); code != 0 || !strings.Contains(out, "(rotated +alice -"+oldID+")") {
+		t.Fatalf("encrypt after set: %d\n%s", code, out)
+	}
+	if err := os.Remove(filepath.Join(root, "a/secret.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	testutil.UseIdentities(t, alice)
+	if out, code := run(t, "decrypt", "-v"); code != 0 || !strings.Contains(out, "skipped    a/secret.yaml (no key") {
+		t.Fatalf("old key must not decrypt: %d\n%s", code, out)
+	}
+	testutil.UseIdentities(t, newAlice)
+	if out, code := run(t, "decrypt"); code != 0 || !strings.Contains(out, "a/secret.yaml | 1 + (new)") {
+		t.Fatalf("new key must decrypt: %d\n%s", code, out)
+	}
+	if out, code := run(t, "recipient", "set", "carol", "--age", newAlice.Recipient); code != 1 || !strings.Contains(out, `recipient "carol" does not exist`) {
+		t.Fatalf("set unknown recipient: %d\n%s", code, out)
+	}
+	if out, code := run(t, "recipient", "set", "alice"); code != 1 || !strings.Contains(out, "no keys") {
+		t.Fatalf("set without keys: %d\n%s", code, out)
+	}
+	if out, code := run(t, "recipient", "set", "alice", "--age", "bogus"); code != 1 || !strings.Contains(out, "invalid key") {
+		t.Fatalf("set invalid key: %d\n%s", code, out)
+	}
+}

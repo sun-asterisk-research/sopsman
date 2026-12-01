@@ -238,39 +238,49 @@ check (tracked or not gitignored plaintexts).`,
 func newRecipientCmd(g *globals, stdout io.Writer) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "recipient",
-		Short: "Add or remove recipients in sopsman.yml",
+		Short: "Add, replace the keys of, or remove recipients in sopsman.yml",
 	}
-	keys := map[string]*[]string{}
 	var groups []string
 	add := &cobra.Command{
 		Use:   "add NAME",
 		Short: "Add a recipient, optionally to groups; run encrypt afterwards to re-key files",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(c *cobra.Command, args []string) error {
-			path, err := g.path()
-			if err != nil {
-				return err
-			}
-			spec := map[string][]string{}
-			for typ, v := range keys {
-				spec[typ] = *v
-			}
-			if _, err := secret.BuildKeys(spec); err != nil {
-				return fmt.Errorf("invalid key: %w", err)
-			}
-			if err := config.AddRecipient(path, args[0], spec, groups); err != nil {
-				return err
-			}
-			fmt.Fprintf(stdout, "added recipient %s; run `sopsman encrypt` to re-key affected files\n", args[0])
-			return nil
-		},
 	}
-	for _, typ := range config.KeyTypes {
-		v := []string{}
-		keys[typ] = &v
-		add.Flags().StringSliceVar(&v, strings.ReplaceAll(typ, "_", "-"), nil, typ+" key (repeatable)")
+	addKeys := keyFlags(add)
+	add.RunE = func(c *cobra.Command, args []string) error {
+		path, spec, err := g.keySpec(addKeys)
+		if err != nil {
+			return err
+		}
+		if err := config.AddRecipient(path, args[0], spec, groups); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "added recipient %s; run `sopsman encrypt` to re-key affected files\n", args[0])
+		return nil
 	}
 	add.Flags().StringSliceVarP(&groups, "group", "g", nil, "group to add the recipient to (repeatable)")
+
+	set := &cobra.Command{
+		Use:   "set NAME",
+		Short: "Replace a recipient's keys, keeping its groups and rules; run encrypt afterwards to rotate files",
+		Long: `Replace a recipient's keys, for example after a lost laptop or a new age key.
+The recipient keeps every group and rule reference. Run encrypt afterwards to
+rotate the data key of every file the recipient can read, as someone who can
+still decrypt those files: the recipient's new key cannot.`,
+		Args: cobra.ExactArgs(1),
+	}
+	setKeys := keyFlags(set)
+	set.RunE = func(c *cobra.Command, args []string) error {
+		path, spec, err := g.keySpec(setKeys)
+		if err != nil {
+			return err
+		}
+		if err := config.SetRecipient(path, args[0], spec); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "replaced the keys of recipient %s; run `sopsman encrypt` as someone who can still decrypt its files to rotate them\n", args[0])
+		return nil
+	}
 
 	remove := &cobra.Command{
 		Use:   "remove NAME",
@@ -288,8 +298,39 @@ func newRecipientCmd(g *globals, stdout io.Writer) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.AddCommand(add, remove)
+	cmd.AddCommand(add, set, remove)
 	return cmd
+}
+
+// keyFlags registers one repeatable flag per key type on cmd and returns a
+// function reading their values.
+func keyFlags(cmd *cobra.Command) func() map[string][]string {
+	vals := map[string]*[]string{}
+	for _, typ := range config.KeyTypes {
+		v := []string{}
+		vals[typ] = &v
+		cmd.Flags().StringSliceVar(&v, strings.ReplaceAll(typ, "_", "-"), nil, typ+" key (repeatable)")
+	}
+	return func() map[string][]string {
+		spec := map[string][]string{}
+		for typ, v := range vals {
+			spec[typ] = *v
+		}
+		return spec
+	}
+}
+
+// keySpec returns the config path and the validated keys given by flags.
+func (g *globals) keySpec(flags func() map[string][]string) (string, map[string][]string, error) {
+	path, err := g.path()
+	if err != nil {
+		return "", nil, err
+	}
+	spec := flags()
+	if _, err := secret.BuildKeys(spec); err != nil {
+		return "", nil, fmt.Errorf("invalid key: %w", err)
+	}
+	return path, spec, nil
 }
 
 func (g *globals) path() (string, error) {

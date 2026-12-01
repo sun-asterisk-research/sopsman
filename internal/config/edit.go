@@ -19,25 +19,9 @@ func AddRecipient(path, name string, keys map[string][]string, groups []string) 
 		if mappingValue(recipients, name, false) != nil {
 			return fmt.Errorf("recipient %q already exists", name)
 		}
-		entry := &yaml.Node{Kind: yaml.MappingNode}
-		for _, typ := range KeyTypes {
-			vals := keys[typ]
-			if len(vals) == 0 {
-				continue
-			}
-			var v *yaml.Node
-			if len(vals) == 1 {
-				v = scalar(vals[0])
-			} else {
-				v = &yaml.Node{Kind: yaml.SequenceNode}
-				for _, s := range vals {
-					v.Content = append(v.Content, scalar(s))
-				}
-			}
-			entry.Content = append(entry.Content, scalar(typ), v)
-		}
-		if len(entry.Content) == 0 {
-			return errors.New("at least one key is required")
+		entry, err := keysNode(keys)
+		if err != nil {
+			return err
 		}
 		recipients.Content = append(recipients.Content, scalar(name), entry)
 
@@ -59,6 +43,52 @@ func AddRecipient(path, name string, keys map[string][]string, groups []string) 
 		}
 		return nil
 	})
+}
+
+// SetRecipient replaces the keys of an existing recipient in the config file
+// at path. The recipient keeps its position, comments and every group and
+// rule reference.
+func SetRecipient(path, name string, keys map[string][]string) error {
+	return editFile(path, func(root *yaml.Node) error {
+		entry := mappingValue(mappingValue(root, "recipients", false), name, false)
+		if entry == nil {
+			return fmt.Errorf("recipient %q does not exist", name)
+		}
+		n, err := keysNode(keys)
+		if err != nil {
+			return err
+		}
+		n.Style = entry.Style
+		n.HeadComment, n.LineComment, n.FootComment = entry.HeadComment, entry.LineComment, entry.FootComment
+		*entry = *n
+		return nil
+	})
+}
+
+// keysNode builds a recipient's mapping of key type to key, or to a list of
+// keys, in KeyTypes order.
+func keysNode(keys map[string][]string) (*yaml.Node, error) {
+	entry := &yaml.Node{Kind: yaml.MappingNode}
+	for _, typ := range KeyTypes {
+		vals := keys[typ]
+		if len(vals) == 0 {
+			continue
+		}
+		var v *yaml.Node
+		if len(vals) == 1 {
+			v = scalar(vals[0])
+		} else {
+			v = &yaml.Node{Kind: yaml.SequenceNode}
+			for _, s := range vals {
+				v.Content = append(v.Content, scalar(s))
+			}
+		}
+		entry.Content = append(entry.Content, scalar(typ), v)
+	}
+	if len(entry.Content) == 0 {
+		return nil, errors.New("at least one key is required")
+	}
+	return entry, nil
 }
 
 // RemoveRecipient removes a named recipient from the config file at path,

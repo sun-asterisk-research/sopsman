@@ -82,14 +82,32 @@ func (e *Engine) rule(en files.Entry) (config.Rule, []string, []keys.MasterKey, 
 	return r, names, ks, err
 }
 
-// describeKeys maps key ids back to recipient names for display.
+// describeKeys maps key ids back to recipient names for display. A key that
+// belongs to no recipient, such as a replaced key, is shown abbreviated.
 func (e *Engine) describeKeys(ids []string) string {
-	return strings.Join(e.keyNames(ids), ",")
+	return strings.Join(e.keyNames(ids, abbreviateKeyID), ",")
+}
+
+// abbreviateKeyID shortens a key id ("age:age1qyq...x7k") for display: an age
+// key is shown without its type, and a long key keeps only its ends.
+func abbreviateKeyID(id string) string {
+	typ, v, ok := strings.Cut(id, ":")
+	if !ok {
+		return id
+	}
+	if r := []rune(v); len(r) > 16 {
+		v = string(r[:7]) + "…" + string(r[len(r)-3:])
+	}
+	if typ == "age" {
+		return v
+	}
+	return typ + ":" + v
 }
 
 // keyNames maps key ids to sorted, de-duplicated recipient names. An id with
-// no recipient in the config is kept as is.
-func (e *Engine) keyNames(ids []string) []string {
+// no recipient in the config is passed through unknown, or kept as is when
+// unknown is nil.
+func (e *Engine) keyNames(ids []string, unknown func(string) string) []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.keyNameByID == nil {
@@ -108,6 +126,8 @@ func (e *Engine) keyNames(ids []string) []string {
 	for _, id := range ids {
 		if n, ok := e.keyNameByID[id]; ok {
 			out = append(out, n)
+		} else if unknown != nil {
+			out = append(out, unknown(id))
 		} else {
 			out = append(out, id)
 		}

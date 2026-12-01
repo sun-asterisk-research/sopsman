@@ -89,6 +89,7 @@ matching secrets.
 | `sopsman status [paths] [--decryptable] [--recipient NAME] [--problems] [--json]` | Shows each file's rule, recipients, plaintext and encrypted state, and whether you can decrypt it (see [status](#status)). |
 | `sopsman match PATH...` | Shows which rule manages each path, and why (see [match](#match)). |
 | `sopsman recipient add NAME --age KEY [-g GROUP]...` | Adds a recipient to the config, and to the given groups. |
+| `sopsman recipient set NAME --age KEY` | Replaces a recipient's keys, keeping its group and rule references. |
 | `sopsman recipient remove NAME` | Removes a recipient and every reference to it. |
 
 Global flags: `-c/--config`, `-j/--jobs` (concurrency, default 8),
@@ -135,7 +136,7 @@ Only counts are printed, never secret content.
 | `(new)` | No encrypted file existed. |
 | no note | Content or options changed. The data key is kept, and unchanged values keep their ciphertext. |
 | `(rekeyed +name)` | Recipients were only added. Only their key stanzas are added. |
-| `(rotated -name)` | A recipient was removed. A new data key is generated so the removed recipient cannot read future versions. |
+| `(rotated -name)` | A recipient was removed. A new data key is generated so the removed recipient cannot read future versions. A key that belongs to no recipient any more, such as a replaced key, is shown abbreviated, for example `-age1qyq…x7k`. |
 | `warning` | You have no key for the existing encrypted file, so your local plaintext was not encrypted. |
 | `skipped` | The encrypted file was encrypted after your plaintext was last modified, and their contents differ. Typically you pulled a teammate's newer version. Run `sopsman decrypt` first, or `sopsman encrypt --force` to encrypt your plaintext anyway. The command exits 1. |
 
@@ -269,10 +270,17 @@ sopsman recipient add carol --age age1... -g operators
 sopsman encrypt     # adds carol's key stanza to every file she can now read
 sopsman recipient remove dave
 sopsman encrypt     # rotates the data key of every file dave could read
+sopsman recipient set erin --age age1...
+sopsman encrypt     # rotates every file erin can read to her new key
 ```
 
+`recipient set` replaces a recipient's keys, for example after a lost laptop,
+and keeps every group and rule that names the recipient. Removing and adding
+the recipient again would drop those references.
+
 Re-keying needs to decrypt each file, so run it as someone who can decrypt all
-affected files.
+affected files. After `recipient set`, that is not the recipient: their new
+key cannot read the files until someone else has run `encrypt`.
 
 ## Files written by other sops versions
 

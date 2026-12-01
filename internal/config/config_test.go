@@ -163,3 +163,45 @@ func TestAddAndRemoveRecipient(t *testing.T) {
 		t.Fatal("config modified despite refusal")
 	}
 }
+
+func TestSetRecipient(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sopsman.yml")
+	cfg := strings.Replace(validConfig, "  alice: { age: age1alice }", "  alice: { age: age1alice } # laptop", 1)
+	if err := os.WriteFile(path, []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetRecipient(path, "alice", map[string][]string{"age": {"age1new"}, "pgp": {"FP1", "FP2"}}); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), "alice: {age: age1new, pgp: [FP1, FP2]} # laptop\n  bob:") {
+		t.Errorf("alice not replaced in place:\n%s", data)
+	}
+	c, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(c.Recipients["alice"].Age, []string{"age1new"}) || !slices.Equal(c.Groups["humans"], []string{"alice", "bob"}) ||
+		!slices.Equal(c.Recipients["bob"].Age, []string{"age1bob1", "age1bob2"}) {
+		t.Fatalf("after set: %+v %+v", c.Recipients, c.Groups)
+	}
+
+	if err := SetRecipient(path, "bob", map[string][]string{"age": {"age1bob3"}}); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = os.ReadFile(path)
+	if !strings.Contains(string(data), "  bob:\n    age: age1bob3\n  ci:") {
+		t.Errorf("block-style bob not replaced in place:\n%s", data)
+	}
+
+	before, _ := os.ReadFile(path)
+	if err := SetRecipient(path, "carol", map[string][]string{"age": {"x"}}); err == nil || !strings.Contains(err.Error(), "does not exist") {
+		t.Fatalf("unknown recipient: %v", err)
+	}
+	if err := SetRecipient(path, "alice", map[string][]string{}); err == nil || !strings.Contains(err.Error(), "at least one key") {
+		t.Fatalf("no keys: %v", err)
+	}
+	if after, _ := os.ReadFile(path); string(before) != string(after) {
+		t.Fatal("config modified despite refusal")
+	}
+}
