@@ -137,6 +137,21 @@ match earlier rules; warnings do not change the exit code.`,
 		},
 		newStatusCmd(g, stdout),
 		&cobra.Command{
+			Use:   "clean [paths...]",
+			Short: "Delete plaintexts whose content is safely held by their encrypted files",
+			Long: `Delete each plaintext only when its encrypted file decrypts with your keys
+and the plaintext is identical to the decrypted content, or differs only in
+formatting that sopsman itself wrote. Every other plaintext is kept with the
+reason. Exits 1 when any plaintext is kept.`,
+			RunE: func(cmd *cobra.Command, args []string) error {
+				e, entries, err := g.setup(stdout, stdout, args)
+				if err != nil {
+					return err
+				}
+				return e.Clean(entries)
+			},
+		},
+		&cobra.Command{
 			Use:   "match PATH...",
 			Short: "Show which rule manages each path, with its encrypted name and recipients",
 			Long: `Show which rule manages each path, the glob that matched, the encrypted

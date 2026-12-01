@@ -680,4 +680,27 @@ func TestE2E(t *testing.T) {
 			}
 		}
 	})
+
+	step("clean removes synced plaintexts", func(t *testing.T) {
+		before := map[string]string{}
+		for plain := range secrets {
+			before[plain] = read(t, filepath.Join(repo, plain))
+		}
+		out := e.must(0, repo, "alice", "clean")
+		if !strings.HasSuffix(out, fmt.Sprintf("%d removed, 0 kept\n", len(secrets))) {
+			t.Fatalf("clean:\n%s", out)
+		}
+		for plain := range secrets {
+			if _, err := os.Stat(filepath.Join(repo, plain)); err == nil {
+				t.Errorf("%s still exists after clean", plain)
+			}
+		}
+		e.must(0, repo, "alice", "check")
+		e.must(0, repo, "alice", "decrypt")
+		for plain := range secrets {
+			if read(t, filepath.Join(repo, plain)) != before[plain] {
+				t.Errorf("%s: decrypt after clean did not restore the plaintext", plain)
+			}
+		}
+	})
 }

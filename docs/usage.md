@@ -87,6 +87,7 @@ matching secrets.
 | `sopsman decrypt [paths] [--force] [--ask]` | Decrypts every file you have a key for, writing plaintext with mode 0600. |
 | `sopsman check [paths]` | Writes nothing; exits 1 on any problem (see below). |
 | `sopsman status [paths] [--decryptable] [--recipient NAME] [--problems] [--json]` | Shows each file's rule, recipients, plaintext and encrypted state, and whether you can decrypt it (see [status](#status)). |
+| `sopsman clean [paths]` | Deletes plaintexts whose content is safely held by their encrypted files (see [clean](#clean)). |
 | `sopsman match PATH...` | Shows which rule manages each path, and why (see [match](#match)). |
 | `sopsman recipient add NAME --age KEY [-g GROUP]...` | Adds a recipient to the config, and to the given groups. |
 | `sopsman recipient set NAME --age KEY` | Replaces a recipient's keys, keeping its group and rule references. |
@@ -242,6 +243,33 @@ It never contains secret content.
   the first line of the error.
 - `files` is `[]` when nothing matches. `version` changes only when a field
   is removed or changes meaning.
+
+### clean
+
+`clean` deletes plaintexts from disk when nothing would be lost, so fewer
+secrets stay at rest. `decrypt` brings them back. A plaintext is deleted only
+when its encrypted file decrypts with your keys and the plaintext is either
+identical to the decrypted content, or differs only in formatting and is the
+exact content sopsman last wrote or encrypted (recorded in git, see
+[decrypt](#decrypt)). Formatting and, in some formats, comments are not part
+of the encrypted content, so outside git such a plaintext is kept.
+
+```text
+$ sopsman clean
+  removed    apps/production/web/secret.yaml
+  kept       apps/staging/web/secret.ini (modified; run encrypt or decrypt)
+1 removed, 1 kept
+```
+
+| Kept because | Meaning |
+|---|---|
+| `not encrypted; run encrypt` | No encrypted file exists. |
+| `modified; run encrypt or decrypt` | The plaintext's content differs from the encrypted file. |
+| `formatting differs; run decrypt` | Only formatting or comments differ, and sopsman has no record of writing these bytes. |
+| `no key; cannot verify` | You cannot decrypt the encrypted file to compare. |
+
+`clean` exits 1 when any plaintext is kept, and 0 when every plaintext was
+removed or none was present.
 
 ### match
 

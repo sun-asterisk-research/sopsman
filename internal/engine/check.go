@@ -26,7 +26,10 @@ type fileState struct {
 	decrypt string
 	// drift is set when the plaintext differs from the decrypted content.
 	drift bool
-	err   error
+	// plainData and decrypted are the plaintext and the decrypted content,
+	// when present. They are secret: compare them, never print them.
+	plainData, decrypted []byte
+	err                  error
 }
 
 func (e *Engine) inspect(en files.Entry) fileState {
@@ -43,6 +46,7 @@ func (e *Engine) inspect(en files.Entry) fileState {
 		return s
 	}
 	s.plain = plain != nil
+	s.plainData = plain
 	enc, err := files.ReadOptional(e.abs(en.Enc))
 	if err != nil {
 		s.err = err
@@ -88,6 +92,7 @@ func (e *Engine) inspect(en files.Entry) fileState {
 		return s
 	default:
 		s.decrypt = "yes"
+		s.decrypted = decrypted
 		s.drift = plain != nil && !equalNormalized(en, plain, decrypted)
 	}
 	return s

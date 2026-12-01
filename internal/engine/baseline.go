@@ -48,8 +48,12 @@ func hashOf(content []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// matches reports whether content is the recorded baseline of path.
+// matches reports whether content is the recorded baseline of path. A nil
+// baseline matches nothing.
 func (b *baseline) matches(path string, content []byte) bool {
+	if b == nil {
+		return false
+	}
 	h, ok := b.hashes[path]
 	return ok && h == hashOf(content)
 }
@@ -61,6 +65,17 @@ func (b *baseline) record(path string, content []byte) {
 	}
 	if h := hashOf(content); b.hashes[path] != h {
 		b.hashes[path] = h
+		b.dirty = true
+	}
+}
+
+// forget removes the baseline of path. It is a no-op on a nil baseline.
+func (b *baseline) forget(path string) {
+	if b == nil {
+		return
+	}
+	if _, ok := b.hashes[path]; ok {
+		delete(b.hashes, path)
 		b.dirty = true
 	}
 }

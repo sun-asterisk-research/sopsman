@@ -687,3 +687,122 @@ func TestCheckRuleWarnings(t *testing.T) {
 		t.Fatalf("without rule warnings: %v\n%s", err, out)
 	}
 }
+
+func (p *project) exists(name string) bool {
+	_, err := os.Stat(filepath.Join(p.root, name))
+	return err == nil
+}
+
+// clean runs Clean narrowed to paths, or on every entry when none are given.
+func (p *project) clean(paths ...string) (string, error) {
+	p.t.Helper()
+	es, err := p.eng.Entries(p.root, paths)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	p.out.Reset()
+	err = p.eng.Clean(es)
+	return p.out.String(), err
+}
+
+// Clean deletes a plaintext only when nothing would be lost; every keep
+// condition is covered here.
+func TestClean(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	alice, bob := testutil.NewIdentity(t), testutil.NewIdentity(t)
+	testutil.UseIdentities(t, alice)
+	cfg := "recipients:\n  alice: { age: " + alice.Recipient + " }\n  bob: { age: " + bob.Recipient + " }\n" +
+		"rules:\n  - files: [\"bob/*\"]\n    recipients: [bob]\n  - files: [\"**/secret*.*\"]\n    recipients: [alice]\n"
+	p := newProject(t, cfg, map[string]string{
+		"synced/secret.yaml":    secretYAML,
+		"formatted/secret.yaml": "token:    abc\npassword:   hunter2\n",
+		"modified/secret.yaml":  secretYAML,
+		"comment/secret.ini":    "[s]\nk = v\n",
+		"bob/secret.yaml":       secretYAML,
+	})
+	if out, err := exec.Command("git", "-C", p.root, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	if out, err := p.run(p.encrypt); err != nil {
+		t.Fatalf("encrypt: %v\n%s", err, out)
+	}
+	p.write("modified/secret.yaml", "token: changed\n")
+	p.write("comment/secret.ini", "; rotate yearly\n[s]\nk = v\n")
+	p.write("new/secret.yaml", secretYAML)
+	baseline := filepath.Join(p.root, ".git", "sopsman", "baseline.json")
+	synced := filepath.Join(p.root, "synced", "secret.yaml")
+	if data, _ := os.ReadFile(baseline); !strings.Contains(string(data), synced) {
+		t.Fatalf("baseline should record %s:\n%s", synced, data)
+	}
+
+	// Narrowed to one path, only that plaintext is considered.
+	out, err := p.clean("synced")
+	if err != nil || out != "  removed    synced/secret.yaml\n1 removed, 0 kept\n" {
+		t.Fatalf("clean synced: %v\n%s", err, out)
+	}
+	if data, _ := os.ReadFile(baseline); strings.Contains(string(data), synced) {
+		t.Fatalf("baseline still records a removed plaintext:\n%s", data)
+	}
+	// Nothing left to remove is success.
+	if out, err := p.clean("synced"); err != nil || out != "0 removed, 0 kept\n" {
+		t.Fatalf("clean without plaintext: %v\n%s", err, out)
+	}
+
+	out, err = p.clean()
+	if !errors.Is(err, ErrFailed) {
+		t.Fatalf("clean must fail when a plaintext is kept: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"  kept       bob/secret.yaml (no key; cannot verify)\n",
+		"  kept       comment/secret.ini (",
+		// Only formatting differs, and encrypt recorded these exact bytes.
+		"  removed    formatted/secret.yaml\n",
+		"  kept       modified/secret.yaml (modified; run encrypt or decrypt)\n",
+		"  kept       new/secret.yaml (not encrypted; run encrypt)\n",
+		"1 removed, 4 kept\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("clean output missing %q:\n%s", want, out)
+		}
+	}
+	for name, want := range map[string]bool{
+		"formatted/secret.yaml": false, "bob/secret.yaml": true, "comment/secret.ini": true,
+		"modified/secret.yaml": true, "new/secret.yaml": true,
+	} {
+		if p.exists(name) != want {
+			t.Errorf("%s: exists = %v, want %v", name, !want, want)
+		}
+	}
+	if p.read("comment/secret.ini") != "; rotate yearly\n[s]\nk = v\n" {
+		t.Error("a kept plaintext must not change")
+	}
+
+	out, err = p.run(func(es []files.Entry) error { return p.eng.Decrypt(es, DecryptOptions{Force: true}) })
+	if err != nil || !strings.Contains(out, " synced/secret.yaml    | 2 ++ (new)") || !strings.Contains(out, " formatted/secret.yaml | 2 ++ (new)") {
+		t.Fatalf("decrypt after clean: %v\n%s", err, out)
+	}
+	if p.read("synced/secret.yaml") != secretYAML {
+		t.Fatal("decrypt must restore the removed plaintext")
+	}
+}
+
+// Without a baseline (outside git), a plaintext that differs only in
+// formatting may hold formatting or comments only it has, so it is kept.
+func TestCleanKeepsFormattingWithoutBaseline(t *testing.T) {
+	alice := testutil.NewIdentity(t)
+	testutil.UseIdentities(t, alice)
+	p := newProject(t, configFor(alice), map[string]string{
+		"a/secret.yaml": "token:    abc\npassword:   hunter2\n",
+		"b/secret.yaml": secretYAML,
+	})
+	if out, err := p.run(p.encrypt); err != nil {
+		t.Fatalf("encrypt: %v\n%s", err, out)
+	}
+	out, err := p.clean()
+	want := "  kept       a/secret.yaml (formatting differs; run decrypt)\n  removed    b/secret.yaml\n1 removed, 1 kept\n"
+	if !errors.Is(err, ErrFailed) || out != want || !p.exists("a/secret.yaml") || p.exists("b/secret.yaml") {
+		t.Fatalf("clean outside git: %v\n%s", err, out)
+	}
+}
